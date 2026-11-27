@@ -1,0 +1,78 @@
+# Clé de profil picture_fit (fit par défaut, ou fill).
+# dm/games/game.py écrit DM_GAME_PICTURE_FIT dans game_profile.h ; dm/games/settings.tsv en fait la
+# valeur par défaut du réglage Image (DM_PICTURE_FIT) au premier lancement ; dm/games/README.md la
+# documente ; dm/ios/Sources/front_ios.m la reprend quand le lanceur n'a pas fixé DM_PICTURE_FIT
+# (DM_LAUNCHER=0). dm/ios/tests/duo : valeur neutre dans la fixture du banc générique.
+# Dépendances : aucune. Le profil du jeu (profil/game.tsv) utilise picture_fit fill.
+# Base : nxnative, commit eed6ffc95a0f08e3a9419263ae740017e8e43f95 (https://github.com/seedds/nxnative).
+
+diff --git a/dm/games/README.md b/dm/games/README.md
+index a99ee75..cccee53 100644
+--- a/dm/games/README.md
++++ b/dm/games/README.md
+@@ -327,6 +327,7 @@ One row per profile; the notes are each profile's `README.md`. Entries marked pr
+ | `op_mode` | The operation mode the game sees at start: `console` (the default, docked) or `handheld`. Super Mario Galaxy and Captain Toad: Treasure Tracker use `handheld`: docked, their pointer is the Joy-Con gyro, which the host does not have; handheld, it is the touch screen, which the iPhone front end feeds with the touches no gamepad control takes (in the 3D layout, outside the right third of the screen, which is the right stick; `DmGamepad.m`). Handheld also renders at 720p. `DM_OPMODE=0` / `1` overrides, also from `Documents/env.txt` |
+ | `perf_mode` | `follow` (the default): the performance mode follows the operation mode (Boost docked, Normal handheld); `boost`: Boost whatever the operation mode (`hle_oe.c`), a combination a Switch 1 never reports, so a profile choice. Rhythm Heaven Groove plays handheld with Boost: docked means a TV to the game, which then asks for a latency calibration, and only Boost gives its 1920x1080 draw size (handheld Normal draws 1280x720) |
+ | `pad_layout` | The iPhone virtual gamepad's layout on first launch: `simple` (the default) = 2D (left stick, A/B/X/Y, shoulders, − / +), `full` = 3D (adds a D-pad, a right stick and L3 / R3; the right stick is not drawn: a touch landing in the right third of the screen on no control holds it, centred where it lands), `touch` = Tap (no control but the layout button: every touch goes to the game's touch screen; needs `op_mode handheld`, Balatro). The layout button at the top centre goes to the next layout in game (Tap only in handheld mode) and the app remembers the player's choice (`DmGamepad.m`) |
++| `picture_fit` | The iPhone launcher's Picture setting (`DM_PICTURE_FIT`) on first launch (the Mac app keeps `fit`, `settings.tsv`): `fit` (the default, the whole 16:9 picture) or `fill` (the picture covers the screen, its edges cropped). The player can change it in the launcher and the in-game menu, and the app keeps that choice (`LauncherSettings.swift`); without the launcher (`DM_LAUNCHER=0`) the iPhone front end falls back to it too (`front_ios.m`). Beyond Good & Evil 20th Anniversary Edition uses `fill` |
+ | `tex_flush_upload` | `on` / `off` (the default): a texture the game fills from the CPU in place (no packaged layout, no `WriteTexels`) and publishes with `nvnMemoryPoolFlushMappedRange` is uploaded from guest memory like a packaged one, and re-uploaded when its pages change (`ft_add` in `hle_nvn.c`). Tears of the Kingdom streams all its textures this way; without it the 3D scene is black. Off by default because a flushed range in another game could cover an image a shader writes, whose GPU content the upload would replace. Without the key, every game still gets a texture's storage once when the game flushed it before the texture's first use (`nvn_flushed` in `hle_nvn.c`: Breath of the Wild's sky tables); the key is for textures the CPU writes again after that |
+ | `tex_dirty_upload` | `on` / `off` (the default), needs `tex_flush_upload`: a registered texture whose pages the CPU writes after `nvnTextureInitialize` without any NVN flush is uploaded as well (its pages are write-protected at registration, checked on first use; `nvn_ft_written` in `hle_nvn.c`). Tears of the Kingdom fills its ASTC terrain material arrays this way; without it the cave is magenta. FINAL FANTASY TACTICS - The Ivalice Chronicles loads its UI textures straight into CPU-uncached pools, which need no flush, after creating them; without both keys its screen stays black. The Great Ace Attorney Chronicles copies every texture into a CPU-cached pool after creating it and never flushes (its `main` has no cache maintenance at all): black too. The Legend of Zelda: Ocarina of Time writes its terrain tiles' height, blend and hole maps this way, and without the keys has holes in the ground |
+ | `tex_copy_staging` | `<main build ID>:<return address offset>`: keep a record-time copy of the CPU staging bytes supplied by this verified caller of `nvnCommandBufferCopyBufferToTexture`. Use it for a loader that recycles its staging block as soon as the command is recorded. See [CPU staging recycled before a texture upload](../../docs/reference/nvn-objects.md#cpu-staging-recycled-before-a-texture-upload). |
+diff --git a/dm/games/game.py b/dm/games/game.py
+index bec46b5..7dc8448 100644
+--- a/dm/games/game.py
++++ b/dm/games/game.py
+@@ -190,6 +190,8 @@ def header_one(g):
+     if sf not in ('bfttf', 'ttf'): sys.exit(f'{g.id}: shared_font must be bfttf or ttf: {sf}')
+     pl = g.get('pad_layout', 'simple')   # the virtual gamepad's first layout (DmGamepad.m; afterwards whatever the player switched to in game is kept): simple = 2D, full = 3D (D-pad, right stick, L3 / R3),
+     if pl not in ('simple', 'full', 'touch'): sys.exit(f'{g.id}: pad_layout must be simple, full or touch: {pl}')   # touch = Tap (no control: every touch goes to the game's touch screen)
++    pf = g.get('picture_fit', 'fit')   # the launcher's Picture on first launch (settings.tsv DM_PICTURE_FIT; afterwards the player's choice is kept): fit = the whole 16:9 picture, fill = it covers the screen, edges cropped
++    if pf not in ('fit', 'fill'): sys.exit(f'{g.id}: picture_fit must be fit or fill: {pf}')
+     sks = g.get('shader_key_skip', '')   # control-section bytes the shader keys hash as zeros, <offset>+<length> (hle_nvn.c keys_hash, shader_split.py key_ctl; Batman: Arkham Knight: GLSLC's compile information, 0x770+0x78)
+     m = re.fullmatch(r'(0x[0-9a-fA-F]+|\d+)\+(0x[0-9a-fA-F]+|\d+)', sks) if sks else None
+     if sks and (not m or not 0x30 <= int(m[1], 0) or not 0 < int(m[2], 0) or int(m[1], 0) + int(m[2], 0) > 0x880 or (int(m[1], 0) < 0x760 and int(m[1], 0) + int(m[2], 0) > 0x700)):   # not over +0x700..+0x75f, the code area and compute fields the tools read
+@@ -264,6 +266,7 @@ def header_one(g):
+          f'#define DM_GAME_ENC_THREAD {int(et == "on")}',
+          *([f'#define DM_GAME_SHARED_FONT_TTF {int(sf == "ttf")}'] if g.get('shared_font', '') else []),   # without the key the host decides by the SDK version (hle_sdk16.c)
+          f'#define DM_GAME_PAD_LAYOUT {("simple", "full", "touch").index(pl)}',
++         f'#define DM_GAME_PICTURE_FIT {q(pf)}',
+          f'#define DM_GAME_OPMODE {int(om == "console")}',
+          f'#define DM_GAME_PERF_BOOST {int(pm == "boost")}',
+          f'#define DM_GAME_TEX_FLUSH_UPLOAD {int(tfu == "on")}',
+diff --git a/dm/games/settings.tsv b/dm/games/settings.tsv
+index cc4f3ff..930e4c1 100644
+--- a/dm/games/settings.tsv
++++ b/dm/games/settings.tsv
+@@ -24,7 +24,7 @@ DM_UPSCALER	choice	game=Game's own,metalfx=MetalFX	game	DM_GAME_UPSCALER_N!=0	Ga
+ DM_NVN_ANISO	choice	0=Game default,2=2x,4=4x,8=8x,16=16x	0	platform:mac&gfxapi:nvn	Game	Texture filtering	Sharper ground and walls seen at an angle. 16x costs little on a Mac.
+ DM_LANG	choice	languages	build:DM_LANG	languages>1	Game	Game language		level=basic
+ DM_FULLSCREEN	choice	0=Window,1=Fullscreen	0	platform:mac	Game	Display mode		level=basic
+-DM_PICTURE_FIT	choice	fit=Fit,fill=Fill	fit	always	Game	Picture	Fill crops the game's 16:9 picture to cover the screen. Health bars, subtitles or maps near the edges can be cut off. A full-screen picture without cropping needs a patch for each game.
++DM_PICTURE_FIT	choice	fit=Fit,fill=Fill	DM_GAME_PICTURE_FIT|fit	always	Game	Picture	Fill crops the game's 16:9 picture to cover the screen. Health bars, subtitles or maps near the edges can be cut off. A full-screen picture without cropping needs a patch for each game.
+ DM_ROTATION	choice	auto=Automatic,landscape=Landscape,portrait=Portrait	auto	platform:ios	Game	Rotation
+ DM_SHOW_FPS	toggle	-	build:DM_SHOW_FPS	platform:ios	Game	Frame-rate counter
+ DM_TOUCH_HAPTICS	toggle	-	1	platform:ios	Controls	Touch feedback
+diff --git a/dm/ios/Sources/front_ios.m b/dm/ios/Sources/front_ios.m
+index c6b0de3..eae7fcc 100644
+--- a/dm/ios/Sources/front_ios.m
++++ b/dm/ios/Sources/front_ios.m
+@@ -167,7 +167,8 @@ - (void)startGame {
+         }
+     }
+     dm_rotation_set(NULL);   // the launcher's pick (Play put it in the environment), a saved one with DM_LAUNCHER=0, or an env file's
+-    self.fill = dm_picture_fill(getenv("DM_PICTURE_FIT"));
++    const char *fit = getenv("DM_PICTURE_FIT");   // the launcher always sets it; without it (DM_LAUNCHER=0 sets only choices that differ from the default) the profile's picture_fit
++    self.fill = dm_picture_fill(fit ? fit : DM_GAME_PICTURE_FIT);
+     if (self.fill) LOG("front end: picture Fill (DM_PICTURE_FIT=fill), the 16:9 picture covers the screen in landscape and its edges are cropped");
+     self.view.clipsToBounds = YES;   // with Fill the game view is larger than the screen
+     self.view.window.traitOverrides.preferredContentSizeCategory = UIContentSizeCategorySmall;   // UIKit draws the in-game menu (GameMenu.swift) in this window: it keeps one compact text size over the game, whatever the system's text size
+diff --git a/dm/ios/tests/duo/Sources/Fixtures/game_profile.h b/dm/ios/tests/duo/Sources/Fixtures/game_profile.h
+index 77b3d17..3c66262 100644
+--- a/dm/ios/tests/duo/Sources/Fixtures/game_profile.h
++++ b/dm/ios/tests/duo/Sources/Fixtures/game_profile.h
+@@ -2,4 +2,5 @@
+ 
+ // Synthetic defaults for the production virtual gamepad; no extracted game data.
+ #define DM_GAME_PAD_LAYOUT 1
++#define DM_GAME_PICTURE_FIT "fit"
+ #define DM_GAME_MEM_ALIAS 0x10000000ull

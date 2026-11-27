@@ -1,0 +1,143 @@
+# Touchers livrés au jeu en mode console.
+# Le jeu lit l'écran tactile pour ses menus, même en mode console (mode gardé pour son image 1080p).
+# dm/host/hle_hid.c : dm_touch_console() ; points de toucher et gestes aussi en mode console pour
+# 0100E0A01DD20000, ou pour tout jeu avec DM_TOUCH_CONSOLE=1 (=0 coupe). dm/host/front.h : déclaration.
+# dm/ios/Sources/DmGamepad.m : la disposition Tap est proposée dès que le jeu lit l'écran tactile.
+# dm/ios/tests/duo : bouchon dm_touch_console() pour que le banc générique compile.
+# Dépendances : aucune.
+# Base : nxnative, commit eed6ffc95a0f08e3a9419263ae740017e8e43f95 (https://github.com/seedds/nxnative).
+
+diff --git a/dm/host/front.h b/dm/host/front.h
+index 3aadb3e..5b69901 100644
+--- a/dm/host/front.h
++++ b/dm/host/front.h
+@@ -74,6 +74,7 @@ void dm_set_game_image_header(const void *mh);
+ typedef struct { uint32_t id; float x, y; } dm_touch;
+ void dm_touch_set(const dm_touch *t, int n);
+ void dm_touch_script(const dm_touch *t, int n);   // scripted touches (DM_KEYS, DM_CTL; hle_hid.c): as dm_touch_set, but never recorded by DM_REC
++int dm_touch_console(void);   // hle_hid.c: the game sees touch points in console mode too (DM_TOUCH_CONSOLE; Beyond Good & Evil 20th Anniversary Edition), so a front end offers touch-only controls then
+ 
+ // Save not written (called by the host's hle_fs.c; the iOS front end provides a strong implementation of the same name that shows the native prompt "Not enough storage. Progress was not saved"; the default weak implementation only logs).
+ // Timing: when a save write fails (disk full etc.) within one of the game's save transactions (between two Commits), so that this Commit is refused and the previously committed save is unchanged, it is called once per refused transaction;
+diff --git a/dm/host/hle_hid.c b/dm/host/hle_hid.c
+index 885d82a..e326221 100644
+--- a/dm/host/hle_hid.c
++++ b/dm/host/hle_hid.c
+@@ -1765,19 +1765,33 @@ int touch_fill_n(void *out, int max, uint64_t now_ns, int points);
+ #define TOUCH_HIST 16              // samples kept: the most GetTouchScreenStates<16> returns
+ static pthread_mutex_t g_touch_mu = PTHREAD_MUTEX_INITIALIZER;   // guards the ring and the newest sample's time and mode; taken before hle_touch.c's g_tl
+ static uint8_t g_touch_hist[TOUCH_HIST][0x290];   // TouchScreenState<16>: 0x10 + 0x28 * 16
+-static int g_touch_kept, g_touch_newest, g_touch_points;   // samples kept (0-16), index of the newest, the points it was made with (1 handheld, 0 console)
++static int g_touch_kept, g_touch_newest, g_touch_points;   // samples kept (0-16), index of the newest, the points it was made with (1 handheld or dm_touch_console, 0 console)
+ static uint64_t g_touch_at;   // now_ns() of the newest
++// Touch points in console mode too (DM_TOUCH_CONSOLE): Beyond Good & Evil 20th Anniversary Edition reads one touch point for its menus whatever the mode, and is played docked
++// (the sharper picture), where the screen would otherwise stay empty. The iPhone front end asks the same (DmGamepad.m: the Tap layout is offered then). DM_TOUCH_CONSOLE=1 turns it
++// on for any game, 0 off even for that one; read once
++int dm_touch_console(void) {
++    static _Atomic int on = -1;
++    int v = atomic_load(&on);
++    if (v < 0) {
++        const char *e = getenv("DM_TOUCH_CONSOLE");
++        v = e && *e ? atoi(e) != 0 : !strcmp(DM_GAME_ID, "0100E0A01DD20000");
++        atomic_store(&on, v);
++        if (v) LOG("hid: touch points reported in console mode too (%s)", e && *e ? "DM_TOUCH_CONSOLE=1" : "this game reads the touch screen docked");
++    }
++    return v;
++}
+ // Copy the newest min(want, kept) samples, newest first, into a TouchScreenState<N> array and return how many; a sample is made first when the grid or the mode asks for one
+ static int touch_read(void *s, int N, int want) {
+     keys_sync();   // DM_KEYS frame steps due in this frame (their touches), before the read
+     size_t stride = 0x10 + 0x28 * (size_t)N;
+     pthread_mutex_lock(&g_touch_mu);
+     uint64_t now = now_ns();   // under the lock: read before it, another thread's newer sample would make now - g_touch_at wrap
+-    int handheld = dm_opmode() == 0;
+-    if (!g_touch_kept || now - g_touch_at >= TOUCH_GRID_NS || g_touch_points != handheld) {   // console mode: no touch points, as before
++    int points = dm_opmode() == 0 || dm_touch_console();
++    if (!g_touch_kept || now - g_touch_at >= TOUCH_GRID_NS || g_touch_points != points) {   // console mode: no touch points, as before (unless dm_touch_console)
+         int next = g_touch_kept ? (g_touch_newest + 1) % TOUCH_HIST : 0;
+-        touch_fill_n(g_touch_hist[next], 16, now, handheld);
+-        g_touch_newest = next; g_touch_at = now; g_touch_points = handheld;
++        touch_fill_n(g_touch_hist[next], 16, now, points);
++        g_touch_newest = next; g_touch_at = now; g_touch_points = points;
+         if (g_touch_kept < TOUCH_HIST) g_touch_kept++;
+     }
+     int cnt = want < g_touch_kept ? want : g_touch_kept;
+@@ -1803,7 +1817,7 @@ HLE_FORCE("_ZN2nn3hid17InitializeGestureEv", "connect to the hid gesture recogni
+ HLE_FORCE("_ZN2nn3hid17InitializeGestureEii", "connect to the hid gesture recognizer (two-argument version); the host recognizes gestures from the touch points", void, h_hid_InitGesture2, int a, int b) { (void)a; (void)b; }
+ HLE_FORCE("_ZN2nn3hid16GetGestureStatesEPNS0_12GestureStateEi", "gesture states, newest first (handheld mode: recognized from the touch points; console mode: none)", int, h_hid_Gestures, void *out, int n) {
+     keys_sync();
+-    return dm_opmode() == 0 ? gesture_fill(out, n, now_ns()) : 0;
++    return dm_opmode() == 0 || dm_touch_console() ? gesture_fill(out, n, now_ns()) : 0;   // gestures follow the touch points
+ }
+ 
+ // Six-axis details: the current state, at rest unless shaking, fusion off
+diff --git a/dm/ios/Sources/DmGamepad.m b/dm/ios/Sources/DmGamepad.m
+index 4910e4e..0c7183c 100644
+--- a/dm/ios/Sources/DmGamepad.m
++++ b/dm/ios/Sources/DmGamepad.m
+@@ -132,6 +132,8 @@ static void phone_motion_start(UIView *body) {
+ static const int k_btns[] = {B_ZL, B_L, B_ZR, B_R, B_MINUS, B_PLUS, B_LS, B_RS};   // keys locked at touch-down (L3 / R3 only in the 3D layout)
+ static NSString *const k_layout_key = @"DmPadLayout";   // NSUserDefaults: 0 = 2D, 1 = 3D, 2 = Tap (DM_GAME_PAD_LAYOUT's numbers)
+ int dm_opmode(void);   // hle_oe.c: 0 = handheld
++// The game reads the touch screen: in handheld mode, or in console mode too for a game the host gives touch points there (hle_hid.c dm_touch_console). The Tap layout needs it
++static BOOL touch_screen(void) { return dm_opmode() == 0 || dm_touch_console(); }
+ 
+ @interface DmGamepad : UIView
+ - (void)arrange:(DmLayout)layout;
+@@ -219,7 +221,7 @@ - (instancetype)initWithFrame:(CGRect)f {
+         [self addSubview:_menu];
+         NSNumber *saved = [NSUserDefaults.standardUserDefaults objectForKey:k_layout_key];
+         int l = saved ? (int)saved.integerValue : DM_GAME_PAD_LAYOUT;
+-        if (l == 2 && dm_opmode() != 0) l = 0;   // Tap only in handheld mode (env.txt's DM_OPMODE may have changed it)
++        if (l == 2 && !touch_screen()) l = 0;   // Tap only while the game reads the touch screen (env.txt's DM_OPMODE may have changed the mode)
+         _full = l == 1; _tap = l == 2;
+         [self applyLayout];
+         NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
+@@ -240,14 +242,14 @@ - (void)applyLayout {   // show / hide the controls for the current layout
+ }
+ - (int)padLayout { return _tap ? 2 : _full ? 1 : 0; }
+ - (void)setPadLayout:(int)l {   // the in-game menu's pick: release every touch first (no key stays held), save, lay out again
+-    if (l == 2 && dm_opmode() != 0) l = 0;
++    if (l == 2 && !touch_screen()) l = 0;
+     [self reset];
+     _full = l == 1; _tap = l == 2;
+     [NSUserDefaults.standardUserDefaults setObject:@(l) forKey:k_layout_key];
+     [self applyLayout]; [self setNeedsLayout];
+ }
+ - (void)opmodeChanged {   // docked: the Tap layout goes (the game reads no touch screen then), unsaved, so handheld mode at the next start brings it back
+-    if (!_tap || dm_opmode() == 0) return;
++    if (!_tap || touch_screen()) return;
+     [self reset]; _tap = NO; _full = NO; [self applyLayout]; [self setNeedsLayout];
+ }
+ - (void)setTouchFeedback:(BOOL)on {
+@@ -397,7 +399,8 @@ - (void)recompute {
+     if (changed || stick || _stickShown) [self refresh];   // also refresh on the stick release so the knob returns to the centre
+     _stickShown = stick;
+ }
+-// Touches no control takes go to the game's touch screen, normalized on front_ios.m's actual 16:9 viewport (including portrait and tabletop splits, and the cropped Fill picture): Super Mario Galaxy's pointer in handheld mode (profile op_mode). The host reports them only in handheld mode, as on the Switch (hle_hid.c touch_read)
++// Touches no control takes go to the game's touch screen, normalized on front_ios.m's actual 16:9 viewport (including portrait and tabletop splits, and the cropped Fill picture): Super Mario Galaxy's pointer in handheld mode (profile op_mode). The host reports them only in handheld mode, as on the Switch,
++// or in console mode too for a game that reads them docked (hle_hid.c touch_read, dm_touch_console: Beyond Good & Evil's menus), so they are pushed whatever the mode
+ - (void)pushGame {
+     CGRect b = _layout.game;
+     if (b.size.width <= 0 || b.size.height <= 0) { dm_touch_set(NULL, 0); return; }
+@@ -816,7 +819,7 @@ int front_ctrl_support(int min, int max) {
+ void dm_gamepad_opmode_changed(void) { [g_view opmodeChanged]; }
+ void dm_gamepad_touch_feedback(bool on) { [g_view setTouchFeedback:on]; }
+ int dm_pad_layout(void) { return g_view ? [g_view padLayout] : 0; }
+-bool dm_pad_layout_offered(int layout) { return layout == 0 || layout == 1 || (layout == 2 && dm_opmode() == 0); }
++bool dm_pad_layout_offered(int layout) { return layout == 0 || layout == 1 || (layout == 2 && touch_screen()); }
+ void dm_pad_layout_set(int layout) { [g_view setPadLayout:layout]; }
+ void dm_gamepad_active(void) { dispatch_async(dispatch_get_main_queue(), ^{ for (GCController *c in GCController.controllers) dm_motion_rearm(c); }); }   // On become active: motion_apple.h
+ void dm_gamepad_reset(void) {   // On resign active: release everything (a key held while switching away and released in background gets no "release")
+diff --git a/dm/ios/tests/duo/Sources/DuoRuntimeStubs.m b/dm/ios/tests/duo/Sources/DuoRuntimeStubs.m
+index 2fc0373..7d3ac33 100644
+--- a/dm/ios/tests/duo/Sources/DuoRuntimeStubs.m
++++ b/dm/ios/tests/duo/Sources/DuoRuntimeStubs.m
+@@ -98,6 +98,7 @@ void dm_motion_clear(int player) {
+ static int g_opmode;   // handheld, until a test or the in-game menu docks it
+ int dm_opmode(void) { return g_opmode; }
+ void dm_set_opmode(int mode) { g_opmode = mode; }
++int dm_touch_console(void) { return 0; }   // touch points only in handheld mode, as for most games (hle_hid.c)
+ static int g_rumble = 1;
+ void dm_haptics_set_enabled(int on) { g_rumble = on; }
+ int duo_harness_rumble(void) { return g_rumble; }

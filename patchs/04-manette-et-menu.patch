@@ -1,0 +1,906 @@
+# Manette tactile adaptée au jeu, et réglages de la manette dans le menu de la roue crantée.
+# dm/ios/Sources/DmGamepad.m :
+#   pour 0100E0A01DD20000 : touches nommées par leur action en français avec la lettre Switch en
+#   petit, A et Y plus grands, pas de L3, barre d'objets à la place de la croix, unité bornée, marges,
+#   coins arrondis, zone de l'îlot dynamique, règles iPad (blocs de prise, marges de 28 pt) ;
+#   pour tous les jeux : taille (DmPadSize), opacité (DmPadOpacity2), masquage par appui long sur la
+#   roue crantée (DmPadHidden) avec une bulle d'aide ;
+#   DM_PAD_GEOMETRY_LOG (journal de géométrie) et DM_KEEP_TOUCH_PAD (banc au simulateur).
+# dm/ios/Sources/DmGameMenu.h, GameMenu.swift : lignes Masquer / Opacité / Taille dans le menu,
+# en français pour ce jeu, en anglais pour les autres.
+# Dépendances : 01 (contexte de DmGamepad.m) ; 03 pour que le banc générique dm/ios/tests/duo
+# trouve DM_GAME_ID dans sa fixture.
+# Base : nxnative, commit eed6ffc95a0f08e3a9419263ae740017e8e43f95 (https://github.com/seedds/nxnative).
+
+diff --git a/dm/ios/Sources/DmGameMenu.h b/dm/ios/Sources/DmGameMenu.h
+index 784727b..d9d140e 100644
+--- a/dm/ios/Sources/DmGameMenu.h
++++ b/dm/ios/Sources/DmGameMenu.h
+@@ -11,6 +11,13 @@ int dm_pad_layout(void);   // DmGamepad.m: 0 = 2D, 1 = 3D, 2 = Tap (DM_GAME_PAD_
+ bool dm_pad_layout_offered(int layout);   // Tap only in handheld mode
+ void dm_pad_layout_set(int layout);   // releases every touch first, and is saved for the next start
+ void dm_gamepad_touch_feedback(bool on);   // DM_TOUCH_HAPTICS
++int dm_pad_size(void);   // DmGamepad.m: the buttons' size, 0 = small (0.85), 1 = normal, 2 = large (1.18) (DmPadSize)
++void dm_pad_size_set(int size);   // at once (the controls laid out again), and saved for the next start
++int dm_pad_opacity(void);   // DmGamepad.m: the keys' fill, 0 = outline only … 4 = solid, 2 = normal (DmPadOpacity)
++void dm_pad_opacity_set(int level);   // at once, and saved for the next start
++bool dm_pad_shown(void);   // false while the controls are hidden (DmPadHidden; the long press on the menu button) or the layout is Tap
++void dm_pad_shown_set(bool shown);   // hides the controls over the saved layout, or shows them again; saved for the next start
++bool dm_pad_menu_french(void);   // the game's pad rows in the menu read in French (Beyond Good & Evil)
+ bool dm_setting_live(const char *env, const char *value);   // front_ios.m: value NULL asks whether the running game takes env at once; otherwise applies it
+ #ifdef __cplusplus
+ }
+diff --git a/dm/ios/Sources/DmGamepad.m b/dm/ios/Sources/DmGamepad.m
+index 0c7183c..b34fa42 100644
+--- a/dm/ios/Sources/DmGamepad.m
++++ b/dm/ios/Sources/DmGamepad.m
+@@ -13,7 +13,10 @@
+ //   Touches no control takes (in 3D, those outside the right third) go to the game's touch screen when DmLayout assigns a local game viewport (pushGame; Super Mario Galaxy's pointer in handheld mode).
+ //   The virtual gamepad (all but the menu button) hides while a physical controller is connected and comes back when it is removed; unclaimed touches go to the game only when a local game viewport exists. Physical controllers keep every button (D-pad and right stick included) and map by position: bottom = B, right = A, left = Y, top = X (same positions as on a Switch controller); a Nintendo pad maps by its labels (pad_apple.h).
+ //   Each physical controller is a player of its own (local co-op), as on the Mac: the first one connected is player 1, together with the touch gamepad, the next player 2, and so on up to 8; see "Physical controllers" below.
++//   The menu button: a brief press opens the in-game menu, a long press hides the controls (as Tap, over the saved layout) or shows them again; the menu sets the buttons' size and opacity. See "Button size, opacity and hidden controls" near k_size_key.
+ //   Shaking the phone shakes the controller (DM_BTN_SHAKE: its six-axis sensor, hle_hid.c), whichever controls are in use; see "Shaking the phone" below.
++//   Beyond Good & Evil 20th Anniversary Edition (DM_GAME_ID 0100E0A01DD20000) gets keys of its own: each named after its action in French (the Switch letter kept small in a corner,
++//     for the game's prompts), A and Y a little larger, no L3, and in 3D an item bar above the left stick in place of the D-pad; see "Beyond Good & Evil" below.
+ #import <UIKit/UIKit.h>
+ #import <GameController/GameController.h>
+ #import <CoreMotion/CoreMotion.h>
+@@ -130,7 +133,70 @@ static void phone_motion_start(UIView *body) {
+     K_RSWIPE = 1.0 / 3,                             // right stick area: this fraction of the screen width from the right edge (not in u)
+     K_CLICK_X = 102, K_CLICK_R = 17;                // L3 / R3: centre from the outer edge (level with ZL / ZR), radius
+ static const int k_btns[] = {B_ZL, B_L, B_ZR, B_R, B_MINUS, B_PLUS, B_LS, B_RS};   // keys locked at touch-down (L3 / R3 only in the 3D layout)
++
++// ---- Beyond Good & Evil ----
++// Beyond Good & Evil 20th Anniversary Edition is played on the iPhone with the touch gamepad, and its prompts name the Switch buttons: each key carries the action it does (French, as the
++// app is built with -l fr), a second smaller line for its role in the hovercraft, and the Switch letter small in a corner so a prompt such as "(A) Sélect." still points at a key.
++// Jumping and fighting are pressed most: A and Y are about 12 % larger than B and X (their hit circles stay apart, so a thumb between two keys never jumps and dodges at once).
++// The game never uses L3 (drawn nowhere, takes no touch); R3 centres the camera, under ZR. Its D-pad picks and uses items (left / right the previous / next item,
++// up uses it, down opens the bag): in 3D a compact bar of four keys above the left stick, from its left edge, sends the D-pad's four bits; each key is locked at touch-down (as L / R),
++// so sliding off "Utiliser" never cycles the item. The unit u follows the width too (900 points) within 0.74 … 1.05, so a Duo's large inner screen does not get larger keys, nor its
++// narrow outer one keys that cover its picture; on the Duo folded the controls also go into the Dynamic Island's side inset, off the island itself (islandSide). The keys are darker than other games' for the white text over the game's bright scenes. Everything stays in _controls, so it hides
++// with a physical controller as every other control does
++static BOOL g_bge;   // the running game is Beyond Good & Evil (set once, in initWithFrame:)
++// text: the key's word; alt: its hovercraft role, a second smaller line; tag: the Switch letter; brief: a shorter word, used only where the word does not fit its key at the smallest size
++static const struct { NSString *text, *alt, *tag, *brief; } k_bge[B_N] = {
++    [B_A] = {@"Saut", @"Agir", @"A"}, [B_B] = {@"Esquive", nil, @"B", @"Évite"}, [B_X] = {@"Allié", nil, @"X"}, [B_Y] = {@"Frappe", @"Tir", @"Y"},
++    [B_RS] = {@"Centrer", nil, @"R3", @"Vue"}, [B_L] = {@"Viseur", nil, @"L", @"Vise"}, [B_R] = {@"Photo", nil, @"R"}, [B_ZL] = {@"Accroupi", @"Frein", @"ZL", @"Furtif"}, [B_ZR] = {@"Courir", @"Boost", @"ZR"},
++    [B_PLUS] = {@"Pause", nil, @"+"}, [B_MINUS] = {@"Carte", nil, @"−"},
++    [B_LEFT] = {@"◀", nil, nil}, [B_UP] = {@"Utiliser", nil, @"↑"}, [B_RIGHT] = {@"▶", nil, nil}, [B_DOWN] = {@"Sac", nil, @"↓"}};
++static const CGFloat
++    K_BGE_BIG = 1.12,                               // A and Y: radius times B / X's
++    K_BGE_FACE_X = 84,                              // diamond centre from the outer edge: 3 more than K_FACE_X, so the larger A keeps its distance from the edge
++    K_BGE_CLICK_R = 17.85,                          // R3's radius (K_CLICK_R is 17), under ZR: 15 % smaller than the first 21 (its word gives way to "Vue" where "Centrer" does not fit)
++    K_BGE_U_MIN = 0.74, K_BGE_U_MAX = 1.05,         // the unit: min(height / 430, width / 900) within these (a Duo's points are an iPhone's size: its larger screen shows more, not larger keys)
++    K_ISLAND_INSET = 40, K_ISLAND_H = 140,          // a side safe-area inset over this (points) is the Dynamic Island's side in landscape; the island's band: this tall, centred on the height
++    K_ISLAND_EDGE = 14,                             // points a control keeps from the screen's edge on the island's side, off the island's band
++    K_BAR_Y = 200, K_BAR_H = 30,                    // item bar: centre from the bottom at the most (above the left stick's ring, K_BAR_LIFT decides), height in points (times the button size, not in u)
++    K_BAR_PAD = 10, K_BAR_GAP = 5,                  // points (times the button size): free on each side of "Utiliser" / "Sac" (◀ / ▶ are squares), between the keys
++    K_BAR_LIFT = 0.5,                               // empty band between the left stick's ring and the item bar: this fraction of the ring radius (the thumb pushes the stick up there)
++    K_BGE_EDGE = 10,                                // points (not scaled) every control keeps from the safe area's edges
++    K_TEXT_MARGIN = 0.08,                           // a word keeps this fraction of its key's width (measured at the word's height) free on each side
++    K_TEXT_MIN = 9, K_ALT_MIN = 8,
++    K_BRIEF_FIT = 0.9,                              // the word keeps its key at the smallest size down to this fit (a margin a little under K_TEXT_MARGIN); below, its brief form
++    K_CORNER_EDGE = 16,
++    K_BGE_PAIR_GAP = 6;                             // units between neighbours in the top row: ZL and L, L and −, + and R, R and ZR                             // points (not scaled) a control keeps from the screen's rounded edge where it lies in a corner                  // smallest point size of a word and of its second line: below this the word gives way to its brief form
++// Beyond Good & Evil on an iPad (UIUserInterfaceIdiomPad; an iPhone, the Duo folded or unfolded included, keeps everything above as it is): a tablet is held by its lower corners,
++// further from the eyes, so in landscape the thumbs' controls gather in two grip blocks, a phone's height, from the lower corners up (the triggers' row at the block's top, not against
++// the screen's top edge), K_PAD_EDGE in from the sides and the bottom; in portrait the controls' block sits low in the band under the picture
++static const CGFloat
++    K_PAD_U_MAX = 1.15,                             // the unit's ceiling on an iPad (K_BGE_U_MAX on an iPhone): a tablet is held further away, its thumbs are less precise
++    K_PAD_EDGE = 28,                                // points (not scaled) the stick, the diamond, the triggers and R3 keep from the safe area's sides, the stick and the diamond from its bottom
++    K_PAD_GRIP_H = 400,                             // landscape: the grip block's height in u, from the safe area's bottom less K_PAD_EDGE up to the triggers' row's top
++    K_PAD_HUD = 0.40,                               // landscape: the game's top-left interface (portrait, health, item, the "Combat" prompt) fills this fraction of the 4:3 picture's
++                                                    // height; the triggers' row's top stays below it, lower than K_PAD_GRIP_H where the picture is short (an iPad mini in Fit)
++    K_PAD_PORTRAIT_Y = 0.58,                        // portrait: the controls' block (the triggers' row's top to the stick's bottom) centred this far down the band under the picture
++    K_PAD_CLICK_R = 3;                              // R3's radius grows by this (u) on an iPad, for its word "Centrer"
++static BOOL g_bge_pad;   // Beyond Good & Evil on an iPad (set once with g_bge)
++static BOOL isBar(int b) { return b >= B_LEFT; }   // the D-pad's four keys, the item bar in Beyond Good & Evil
+ static NSString *const k_layout_key = @"DmPadLayout";   // NSUserDefaults: 0 = 2D, 1 = 3D, 2 = Tap (DM_GAME_PAD_LAYOUT's numbers)
++// ---- Button size, opacity and hidden controls ----
++// The in-game menu's button size (NSUserDefaults DmPadSize, 0 = small, 1 = normal, 2 = large): the unit u (every control's size and place) times k_size_scale, after the screen's own rule
++static NSString *const k_size_key = @"DmPadSize";
++enum { K_SIZE_NORMAL = 1, K_SIZE_N = 3 };
++static const CGFloat k_size_scale[K_SIZE_N] = {0.85, 1, 1.18};
++// The in-game menu's button opacity (NSUserDefaults DmPadOpacity2, 0 = very faint … 3 = normal, the drawn look, 4 = strong): the whole of the controls fades, fill, outline and words
++// alike (k_all_scale, the controls layer's opacity), which is what a player sees over a game's picture. Scaling the fill alone, as the first version did (key DmPadOpacity), showed on
++// the left stick's large ring and hardly on the keys, whose dark fill is lost on a dark picture (reported on an iPhone Duo). 4 keeps the normal look with a heavier fill
++static NSString *const k_opacity_key = @"DmPadOpacity2";
++enum { K_OPACITY_NORMAL = 3, K_OPACITY_N = 5 };
++static const float k_all_scale[K_OPACITY_N] = {0.25f, 0.45f, 0.70f, 1, 1};
++static const CGFloat k_fill_scale[K_OPACITY_N] = {1, 1, 1, 1, 3}, k_line_scale[K_OPACITY_N] = {1, 1, 1, 1, 1};   // times the normal alpha (Beyond Good & Evil's fill: 0 / 0.10 / 0.20 / 0.40 / 0.70)
++// The controls hidden (NSUserDefaults DmPadHidden): a long press on the menu button, or the menu's first row. The Tap layout's behaviour (no control, every touch to the game) over the saved
++// layout, which comes back when they are shown again. The menu button stays, fainter, and a hint under it tells the gesture the first K_HINT_TIMES times (DmPadHiddenHints)
++static NSString *const k_hidden_key = @"DmPadHidden", *const k_hint_key = @"DmPadHiddenHints";
++static const CGFloat K_HOLD = 0.45, K_HIDDEN_MENU_ALPHA = 0.35, K_HINT_SHOWN = 2.5;   // seconds of the long press; the menu button's alpha while hidden; seconds the hint stays
++enum { K_HINT_TIMES = 3 };
+ int dm_opmode(void);   // hle_oe.c: 0 = handheld
+ // The game reads the touch screen: in handheld mode, or in console mode too for a game the host gives touch points there (hle_hid.c dm_touch_console). The Tap layout needs it
+ static BOOL touch_screen(void) { return dm_opmode() == 0 || dm_touch_console(); }
+@@ -141,10 +207,18 @@ - (BOOL)menuTakes:(CGPoint)p;
+ @end
+ // The menu button: a UIButton whose menu is the in-game menu (UIKit draws it and takes the touches while it is open). Its hit circle is larger than the drawn one, and a key nearer
+ // to the touch wins (− / + sit beside it), so it asks the pad
++// A long press (K_HOLD) hides or shows the controls instead: every other recognizer UIKit gives the button (the menu's own included) waits for it to fail, so the menu opens on a brief press
+ @interface DmMenuButton : UIButton
++@property (nonatomic, strong) UILongPressGestureRecognizer *hold;
+ @end
+ @implementation DmMenuButton
+ - (BOOL)pointInside:(CGPoint)p withEvent:(UIEvent *)e { DmGamepad *pad = (DmGamepad *)self.superview; return [pad menuTakes:[self convertPoint:p toView:pad]]; }
++- (void)addGestureRecognizer:(UIGestureRecognizer *)g { [super addGestureRecognizer:g]; if (_hold && g != _hold) [g requireGestureRecognizerToFail:_hold]; }   // the menu interaction may add its recognizers later
++- (void)setHold:(UILongPressGestureRecognizer *)hold {
++    _hold = hold; [self addGestureRecognizer:hold];
++    for (UIGestureRecognizer *g in self.gestureRecognizers) if (g != hold) [g requireGestureRecognizerToFail:hold];
++}
++- (void)didMoveToWindow { [super didMoveToWindow]; if (_hold) for (UIGestureRecognizer *g in self.gestureRecognizers) if (g != _hold) [g requireGestureRecognizerToFail:_hold]; }
+ @end
+ static __weak DmGamepad *g_view;
+ static void pads_start(void);   // Physical controllers, below
+@@ -153,15 +227,23 @@ @implementation DmGamepad {
+     NSMapTable<UITouch *, NSNumber *> *_owner;     // touch → control (with the key for C_BTN or the stick for C_STICK, << 8)
+     UITouch *_stick[2]; CGPoint _stickNow[2];      // the touch holding each stick and where it is now (0 left, 1 right)
+     CGPoint _rCentre;                              // the right stick's centre: where its touch landed, dragged along past K_RSTICK_R
++    BOOL _rawPortrait;                             // Beyond Good & Evil on an iPad in portrait: positions without portraitShift (portraitShift measures them)
++    CGFloat _cornerR;                              // Beyond Good & Evil: the screen's corner radius in points (layoutSubviews; 0 unknown)
+     uint64_t _faceBits, _dpadBits, _btnBits;
+     NSMapTable<UITouch *, NSNumber *> *_faceOf;    // which keys each touch on the diamond currently holds
+     CAShapeLayer *_key[B_N]; CATextLayer *_label[B_N];   // one layer per key
++    CATextLayer *_alt[B_N]; CAShapeLayer *_tag[B_N];      // Beyond Good & Evil: a key's second line, its Switch letter badge (a text layer inside)
+     CAShapeLayer *_ring, *_knob;                   // the left stick (the right one is not drawn)
+     DmMenuButton *_menu;                           // opens the in-game menu (GameMenu.swift)
+     UIImpactFeedbackGenerator *_touchFeedback;       // one short feedback per touch-control press edge
+     unsigned _hapticSticks;
+     BOOL _stickShown;                              // the left stick was held at the last refresh
+     BOOL _full, _tap;                              // the 3D layout / the Tap layout is current
++    BOOL _hidden;                                  // the controls are hidden (DmPadHidden): as Tap, over the saved layout
++    int _opacity;                                  // DmPadOpacity: 0 … K_OPACITY_N - 1
++    int _size;                                     // DmPadSize: 0 … K_SIZE_N - 1
++    UILabel *_hint;                                // under the menu button while hidden: how to show the controls again
++    unsigned _hintShows;                           // counts the hint's showings, so only the last one's timer fades it
+     CALayer *_controls;                            // holds every control layer: hidden while a physical controller is connected (the view itself stays, for game touches)
+     BOOL _padOff;                                  // a physical controller is connected: every touch goes to the game
+     DmLayout _layout;
+@@ -169,6 +251,11 @@ @implementation DmGamepad {
+ }
+ 
+ static UIColor *k_idle, *k_on, *k_line, *k_ringFill, *k_text, *k_textOn;
++static CGFloat k_idleW, k_idleA, k_ringW, k_ringA, k_lineA;   // the normal opacity's idle fill, ring fill and outline (white level, alpha): pad_colors scales them
++static void pad_colors(int level) {
++    k_idle = [UIColor colorWithWhite:k_idleW alpha:k_idleA * k_fill_scale[level]]; k_ringFill = [UIColor colorWithWhite:k_ringW alpha:k_ringA * k_fill_scale[level]];
++    k_line = [UIColor colorWithWhite:1 alpha:k_lineA * k_line_scale[level]];
++}
+ static CAShapeLayer *shape(CALayer *parent) {
+     CAShapeLayer *l = [CAShapeLayer layer];
+     l.fillColor = k_idle.CGColor; l.strokeColor = k_line.CGColor; l.lineWidth = 1.5;
+@@ -197,11 +284,23 @@ - (instancetype)initWithFrame:(CGRect)f {
+         _owner = [NSMapTable strongToStrongObjectsMapTable]; _faceOf = [NSMapTable strongToStrongObjectsMapTable];
+         static dispatch_once_t once;
+         dispatch_once(&once, ^{
++            g_bge = !strcmp(DM_GAME_ID, "0100E0A01DD20000");
++            g_bge_pad = g_bge && UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad;
+             // each colour carries its own low opacity instead of lowering the whole view's alpha (that would add an off-screen pass for the full-screen layer)
+             k_idle = [UIColor colorWithWhite:1 alpha:0.14]; k_on = [UIColor colorWithWhite:1 alpha:0.45]; k_line = [UIColor colorWithWhite:1 alpha:0.38];
+             k_ringFill = [UIColor colorWithWhite:1 alpha:0.06]; k_text = [UIColor colorWithWhite:1 alpha:0.6]; k_textOn = [UIColor colorWithWhite:0 alpha:0.7];
++            if (g_bge) {   // words, not letters: a dark key and near-white text read over the bright and the dark scenes alike (no text shadow: it would cost an off-screen pass per label)
++                k_idle = [UIColor colorWithWhite:0.05 alpha:0.2]; k_on = [UIColor colorWithWhite:1 alpha:0.55]; k_line = [UIColor colorWithWhite:1 alpha:0.5];
++                k_ringFill = [UIColor colorWithWhite:0 alpha:0.08]; k_text = [UIColor colorWithWhite:1 alpha:0.94]; k_textOn = [UIColor colorWithWhite:0 alpha:0.85];
++            }
++            CGFloat a; [k_idle getWhite:&k_idleW alpha:&k_idleA]; [k_ringFill getWhite:&k_ringW alpha:&k_ringA]; [k_line getWhite:&a alpha:&k_lineA];
+         });
+-        _controls = [CALayer layer]; [self.layer addSublayer:_controls];
++        NSNumber *op = [NSUserDefaults.standardUserDefaults objectForKey:k_opacity_key];
++        _opacity = op && op.intValue >= 0 && op.intValue < K_OPACITY_N ? op.intValue : K_OPACITY_NORMAL;
++        pad_colors(_opacity);
++        NSNumber *sz = [NSUserDefaults.standardUserDefaults objectForKey:k_size_key];
++        _size = sz && sz.intValue >= 0 && sz.intValue < K_SIZE_N ? sz.intValue : K_SIZE_NORMAL;
++        _controls = [CALayer layer]; [self.layer addSublayer:_controls]; _controls.opacity = k_all_scale[_opacity];
+         _ring = shape(_controls); _ring.fillColor = k_ringFill.CGColor;
+         _knob = shape(_controls);
+         CAShapeLayer *in = [CAShapeLayer layer]; in.fillColor = nil; in.strokeColor = k_line.CGColor; in.lineWidth = 1.5;   // inner ring of the knob
+@@ -209,6 +308,16 @@ - (instancetype)initWithFrame:(CGRect)f {
+         static NSString *const names[B_N] = {@"A", @"B", @"X", @"Y", @"L3", @"R3", @"L", @"R", @"ZL", @"ZR", @"+", @"−"};
+         for (int b = 0; b < B_N; b++) {
+             _key[b] = shape(_controls);
++            if (g_bge) {
++                if (!k_bge[b].text) continue;   // L3
++                _label[b] = label(_key[b], k_bge[b].text);
++                if (k_bge[b].alt) { _alt[b] = label(_key[b], k_bge[b].alt); _alt[b].foregroundColor = [k_text colorWithAlphaComponent:0.72].CGColor; }
++                if (k_bge[b].tag) {
++                    _tag[b] = [CAShapeLayer layer]; _tag[b].fillColor = [UIColor colorWithWhite:0 alpha:0.6].CGColor; _tag[b].strokeColor = k_line.CGColor; _tag[b].lineWidth = 0.75;
++                    label(_tag[b], k_bge[b].tag); [_key[b] addSublayer:_tag[b]];
++                }
++                continue;
++            }
+             if (names[b]) _label[b] = label(_key[b], names[b]);   // the D-pad arms carry no label
+         }
+         _menu = [DmMenuButton buttonWithType:UIButtonTypeCustom];
+@@ -218,7 +327,15 @@ - (instancetype)initWithFrame:(CGRect)f {
+         _menu.menu = CFBridgingRelease(dm_game_menu()); _menu.showsMenuAsPrimaryAction = YES;
+         __weak DmGamepad *weakSelf = self;
+         [_menu addAction:[UIAction actionWithHandler:^(UIAction *a) { (void)a; [weakSelf reset]; }] forControlEvents:UIControlEventMenuActionTriggered];   // the menu opens: release every key and touch first
++        UILongPressGestureRecognizer *hold = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(menuHeld:)];
++        hold.minimumPressDuration = K_HOLD; _menu.hold = hold;
+         [self addSubview:_menu];
++        _hint = [UILabel new]; _hint.userInteractionEnabled = NO; _hint.alpha = 0; _hint.textAlignment = NSTextAlignmentCenter;
++        _hint.text = g_bge ? @"Appui long\u00A0: afficher la manette" : @"Long press: show the controls";
++        _hint.textColor = [UIColor colorWithWhite:1 alpha:0.95]; _hint.backgroundColor = [UIColor colorWithWhite:0 alpha:0.6];
++        _hint.layer.cornerRadius = 9; _hint.layer.masksToBounds = YES;
++        [self addSubview:_hint];
++        _hidden = [NSUserDefaults.standardUserDefaults boolForKey:k_hidden_key];
+         NSNumber *saved = [NSUserDefaults.standardUserDefaults objectForKey:k_layout_key];
+         int l = saved ? (int)saved.integerValue : DM_GAME_PAD_LAYOUT;
+         if (l == 2 && !touch_screen()) l = 0;   // Tap only while the game reads the touch screen (env.txt's DM_OPMODE may have changed the mode)
+@@ -229,23 +346,74 @@ - (instancetype)initWithFrame:(CGRect)f {
+         [nc addObserver:self selector:@selector(padsChanged:) name:GCControllerDidDisconnectNotification object:nil];
+         pads_start();
+         [self padsChanged:nil];
++        if (_hidden) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{ [weakSelf showHint]; });   // hidden at the last run: the hint, once the controllers are known
+         motion_start();
+         phone_motion_start(self);
+     }
+     return self;
+ }
++- (BOOL)bare { return _tap || _hidden; }   // no control is shown or takes a touch: the Tap layout, or the controls hidden
+ - (void)applyLayout {   // show / hide the controls for the current layout
+     [CATransaction begin]; [CATransaction setDisableActions:YES];
+-    for (int b = 0; b < B_N; b++) _key[b].hidden = _tap || (fullOnly(b) && !_full);
+-    _ring.hidden = _knob.hidden = _tap;
++    for (int b = 0; b < B_N; b++) _key[b].hidden = self.bare || (fullOnly(b) && !_full) || (g_bge && b == B_LS);   // Beyond Good & Evil has no L3
++    _ring.hidden = _knob.hidden = self.bare;
+     [CATransaction commit];
++    _menu.alpha = _hidden ? K_HIDDEN_MENU_ALPHA : 1;
++    _menu.accessibilityValue = g_bge ? (self.bare ? @"manette masquée" : @"manette affichée") : (self.bare ? @"controls hidden" : @"controls shown");
++}
++- (int)padSize { return _size; }
++- (void)setPadSize:(int)size {   // the in-game menu's pick: at once (a new layout), and saved for the next start
++    if (size < 0 || size >= K_SIZE_N) size = K_SIZE_NORMAL;
++    _size = size; [NSUserDefaults.standardUserDefaults setObject:@(size) forKey:k_size_key];
++    [self reset]; [self setNeedsLayout];   // a finger held on a key that moves must not leave it stuck
++}
++- (int)padOpacity { return _opacity; }
++- (void)setPadOpacity:(int)level {   // the in-game menu's pick: at once, and saved for the next start
++    if (level < 0 || level >= K_OPACITY_N) level = K_OPACITY_NORMAL;
++    _opacity = level; pad_colors(level);
++    [NSUserDefaults.standardUserDefaults setObject:@(level) forKey:k_opacity_key];
++    [CATransaction begin]; [CATransaction setDisableActions:YES];
++    _controls.opacity = k_all_scale[level];
++    for (int b = 0; b < B_N; b++) { _key[b].strokeColor = k_line.CGColor; _tag[b].strokeColor = k_line.CGColor; }
++    _ring.fillColor = k_ringFill.CGColor; _ring.strokeColor = k_line.CGColor; _knob.strokeColor = k_line.CGColor;
++    ((CAShapeLayer *)_knob.sublayers.firstObject).strokeColor = k_line.CGColor;
++    [CATransaction commit];
++    _menu.backgroundColor = k_idle; _menu.layer.borderColor = k_line.CGColor;
++    [self refresh];   // the keys' fill
++}
++- (BOOL)padShown { return !self.bare; }
++- (void)setPadShown:(BOOL)shown {   // the menu's first row and the long press: hide the controls over the saved layout, or show them (out of Tap too, into the game's own layout)
++    [self reset];
++    if (shown && _tap) { int l = DM_GAME_PAD_LAYOUT == 2 ? 0 : DM_GAME_PAD_LAYOUT; _tap = NO; _full = l == 1; [NSUserDefaults.standardUserDefaults setObject:@(l) forKey:k_layout_key]; }
++    _hidden = !shown;
++    [NSUserDefaults.standardUserDefaults setBool:_hidden forKey:k_hidden_key];
++    [self applyLayout]; [self setNeedsLayout];
++    if (_hidden) [self showHint]; else [self dropHint];
++}
++- (void)menuHeld:(UILongPressGestureRecognizer *)g {
++    if (g.state != UIGestureRecognizerStateBegan) return;
++    [self setPadShown:self.bare];
++    [_touchFeedback impactOccurredWithIntensity:0.5]; [_touchFeedback prepare];   // nil while Touch feedback is off
++}
++- (void)showHint {   // the first K_HINT_TIMES times the controls are hidden (not while a physical controller has them off anyway)
++    NSUserDefaults *d = NSUserDefaults.standardUserDefaults; NSInteger n = [d integerForKey:k_hint_key];
++    if (!_hidden || _padOff || n >= K_HINT_TIMES) return;
++    [d setInteger:n + 1 forKey:k_hint_key];
++    [_hint.layer removeAllAnimations]; _hint.alpha = 1; [self setNeedsLayout];
++    unsigned shown = ++_hintShows; __weak DmGamepad *weakSelf = self;
++    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(K_HINT_SHOWN * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
++        DmGamepad *pad = weakSelf; if (!pad || pad->_hintShows != shown) return;
++        UILabel *hint = pad->_hint; [UIView animateWithDuration:0.4 animations:^{ hint.alpha = 0; }];
++    });
+ }
++- (void)dropHint { _hintShows++; [_hint.layer removeAllAnimations]; _hint.alpha = 0; }
+ - (int)padLayout { return _tap ? 2 : _full ? 1 : 0; }
+-- (void)setPadLayout:(int)l {   // the in-game menu's pick: release every touch first (no key stays held), save, lay out again
++- (void)setPadLayout:(int)l {   // the in-game menu's pick: release every touch first (no key stays held), save, lay out again; hidden controls come back with it
+     if (l == 2 && !touch_screen()) l = 0;
+     [self reset];
+     _full = l == 1; _tap = l == 2;
+     [NSUserDefaults.standardUserDefaults setObject:@(l) forKey:k_layout_key];
++    if (_hidden) { _hidden = NO; [NSUserDefaults.standardUserDefaults setBool:NO forKey:k_hidden_key]; [self dropHint]; }
+     [self applyLayout]; [self setNeedsLayout];
+ }
+ - (void)opmodeChanged {   // docked: the Tap layout goes (the game reads no touch screen then), unsaved, so handheld mode at the next start brings it back
+@@ -264,33 +432,121 @@ - (void)arrange:(DmLayout)layout {
+     _layout = layout;
+     [self setNeedsLayout];
+ }
+-- (CGRect)safe { return CGRectIntersection(_layout.controls, UIEdgeInsetsInsetRect(self.bounds, dm_game_safe_insets(self.bounds, self.safeAreaInsets, _layout.topSafeOnly))); }
+-- (CGRect)corner { if (_layout.separated) return self.safe; UIEdgeInsets i = self.safeAreaInsets; i.left *= K_CORNER_IN; i.right *= K_CORNER_IN; return UIEdgeInsetsInsetRect(self.bounds, i); }   // the rectangle the bottom-corner controls use
+-- (CGFloat)u { if (_layout.separated) { CGRect s = self.safe; return MIN(MIN(s.size.height / 430.0, s.size.width / 700.0), 1.3); } return MIN(self.bounds.size.height / 430.0, 1.3); }   // 1 = 430 points tall (iPhone Pro Max landscape)
++- (CGRect)systemSafe { return CGRectIntersection(_layout.controls, UIEdgeInsetsInsetRect(self.bounds, dm_game_safe_insets(self.bounds, self.safeAreaInsets, _layout.topSafeOnly))); }
++// Beyond Good & Evil in landscape, one side inset over K_ISLAND_INSET and the other smaller (an iPhone Duo folded: 84 points on the Dynamic Island's side, none on the other): the island
++// takes only the middle of that edge, so the controls may go into the inset, K_ISLAND_EDGE from the edge, except in the island's band (islandBand). 0 left, 1 right, -1 none (equal
++// insets, as on an iPhone: the island's side is not known)
++- (int)islandSide { if (!g_bge || _layout.separated || self.bounds.size.width <= self.bounds.size.height) return -1;
++    UIEdgeInsets i = self.safeAreaInsets; if (fabs(i.left - i.right) <= 1 || MAX(i.left, i.right) <= K_ISLAND_INSET) return -1;
++    return i.left > i.right ? 0 : 1; }
++- (CGRect)islandBand { int sd = self.islandSide; if (sd < 0) return CGRectNull;   // the inset's depth, K_ISLAND_H tall around the middle of the height
++    CGFloat d = sd ? self.safeAreaInsets.right : self.safeAreaInsets.left, H = self.bounds.size.height;
++    return CGRectMake(sd ? CGRectGetMaxX(self.bounds) - d : CGRectGetMinX(self.bounds), H / 2 - K_ISLAND_H / 2, d, K_ISLAND_H); }
++- (CGRect)safe { CGRect s = self.systemSafe; int sd = self.islandSide; if (sd < 0) return s;   // the island's side opened to K_ISLAND_EDGE from the edge (keep: adds K_BGE_EDGE)
++    CGFloat e = K_ISLAND_EDGE - K_BGE_EDGE;
++    if (sd) s.size.width = CGRectGetMaxX(self.bounds) - e - s.origin.x; else { s.size.width += s.origin.x - e; s.origin.x = e; }
++    return s; }
++- (CGRect)corner { if (_layout.separated) return self.safe; UIEdgeInsets i = self.safeAreaInsets; i.left *= K_CORNER_IN; i.right *= K_CORNER_IN;   // the rectangle the bottom-corner controls use
++    int sd = self.islandSide; if (sd == 0) i.left = 0; else if (sd == 1) i.right = 0;   // the island's side: as the other side (keep: holds the controls off the band)
++    return UIEdgeInsetsInsetRect(self.bounds, i); }
++// 1 = 430 points tall (iPhone Pro Max landscape); Beyond Good & Evil: also 900 points wide at the most, within K_BGE_U_MIN … K_BGE_U_MAX. Then times the menu's button size
++- (CGFloat)u { CGFloat u, H = self.bounds.size.height, W = self.bounds.size.width;
++    if (_layout.separated) { CGRect s = self.safe; u = MIN(MIN(s.size.height / 430.0, s.size.width / 700.0), 1.3);
++        if (g_bge_pad && self.portraitControls) u = MIN(MAX(u, K_BGE_U_MIN), K_PAD_U_MAX); }   // an iPad upright: this rule within the game's bounds
++    else if (g_bge) u = MIN(MAX(MIN(H / 430.0, W / 900.0), K_BGE_U_MIN), g_bge_pad ? K_PAD_U_MAX : K_BGE_U_MAX);
++    else u = MIN(H / 430.0, 1.3);
++    return u * k_size_scale[_size]; }
+ static CGPoint side(CGRect s, int right, CGFloat dx, CGFloat y) { return CGPointMake(right ? CGRectGetMaxX(s) - dx : CGRectGetMinX(s) + dx, y); }
++// Beyond Good & Evil: a control whose extent around p is l / t / r / b points moves (the least) to stay K_BGE_EDGE inside the safe area; other games' controls stay where they are
++- (CGPoint)keep:(CGPoint)p left:(CGFloat)l top:(CGFloat)t right:(CGFloat)r bottom:(CGFloat)b { return [self keep:p left:l top:t right:r bottom:b circles:NULL radii:NULL count:0]; }
++// The same, the corner test on n circles (offsets from p, radii) instead of the box: the diamond's four keys, whose box has empty corners
++- (CGPoint)keep:(CGPoint)p left:(CGFloat)l top:(CGFloat)t right:(CGFloat)r bottom:(CGFloat)b circles:(const CGPoint *)co radii:(const CGFloat *)cr count:(int)n {
++    if (!g_bge) return p;
++    CGRect in = CGRectInset(self.safe, K_BGE_EDGE, K_BGE_EDGE);
++    if (CGRectIsEmpty(in)) return p;
++    p.x = MAX(MIN(p.x, CGRectGetMaxX(in) - r), CGRectGetMinX(in) + l);
++    p.y = MAX(MIN(p.y, CGRectGetMaxY(in) - b), CGRectGetMinY(in) + t);
++    CGRect band = self.islandBand;   // the island's band: a control reaching into it moves out sideways, K_BGE_EDGE past the inset as without the island rule
++    if (!CGRectIsNull(band) && CGRectIntersectsRect(band, CGRectMake(p.x - l, p.y - t, l + r, t + b))) {
++        if (CGRectGetMinX(band) <= CGRectGetMinX(self.bounds)) p.x = MAX(p.x, CGRectGetMaxX(band) + K_BGE_EDGE + l); else p.x = MIN(p.x, CGRectGetMinX(band) - K_BGE_EDGE - r);
++    }
++    // The screen's rounded corners: no point of the control's outline (a circle when l = t = r = b, else its rectangle) within a corner's square comes nearer than
++    // K_CORNER_EDGE to the rounded edge; such a control moves toward the screen's middle, sideways (the height is the tighter). The pad covers the window, which covers the screen
++    CGFloat R = _cornerR, W = self.bounds.size.width, H = self.bounds.size.height;
++    CGPoint one = CGPointZero; CGFloat oneR = l;
++    if (!n && l == t && t == r && r == b) { co = &one; cr = &oneR; n = 1; }   // a round control
++    for (int it = 0; R > 0 && it < 8; it++) {
++        CGFloat need = 0;
++        for (int k = 0; k < 32 * MAX(n, 1); k++) {
++            CGPoint q; CGFloat a = (k % 32) * M_PI / 16;
++            if (n) { int c = k / 32; q = CGPointMake(p.x + co[c].x + cr[c] * cos(a), p.y + co[c].y + cr[c] * sin(a)); }
++            else { CGFloat f = (k % 8) / 8.0; int e = (k / 8) % 4;   // the rectangle's four sides, 8 points each
++                q = e == 0 ? CGPointMake(p.x - l + f * (l + r), p.y - t) : e == 1 ? CGPointMake(p.x + r, p.y - t + f * (t + b)) : e == 2 ? CGPointMake(p.x + r - f * (l + r), p.y + b) : CGPointMake(p.x - l, p.y + b - f * (t + b)); }
++            CGFloat ax = MIN(q.x, W - q.x), ay = MIN(q.y, H - q.y);
++            if (ax >= R || ay >= R) continue;   // outside the corners' squares: the safe area's margin holds there
++            CGFloat d = R - hypot(R - ax, R - ay);   // to the rounded edge (negative: off the glass)
++            need = MAX(need, K_CORNER_EDGE + 1.5 - d);   // 1.5 points to spare: the outline is approximated (a teardrop as its circle, its letter badge left out)
++        }
++        if (need <= 0.05) break;
++        p.x += (p.x < W / 2 ? 1 : -1) * MAX(need, 0.5);
++    }
++    return p;
++}
++// The 16:9 picture in Fit with bars at its sides (an iPhone wider than 16:9): the controls go as far into the bars as the margins allow, off the game's menus and prompts
++- (BOOL)bars { return g_bge && !_layout.separated && self.bounds.size.width > self.bounds.size.height && CGRectGetMinX(_layout.game) > CGRectGetMinX(self.systemSafe) + 1; }
++- (CGPoint)keep:(CGPoint)p radius:(CGFloat)r { return [self keep:p left:r top:r right:r bottom:r]; }
++- (CGRect)keepRect:(CGRect)rc { CGPoint c = [self keep:CGPointMake(CGRectGetMidX(rc), CGRectGetMidY(rc)) left:rc.size.width / 2 top:rc.size.height / 2 right:rc.size.width / 2 bottom:rc.size.height / 2];
++    return CGRectOffset(rc, c.x - CGRectGetMidX(rc), c.y - CGRectGetMidY(rc)); }
+ - (BOOL)portraitControls { return _layout.separated && self.bounds.size.height > self.bounds.size.width; }
++- (BOOL)tabletLandscape { return g_bge_pad && !_layout.separated && self.bounds.size.width > self.bounds.size.height; }   // Beyond Good & Evil, an iPad in landscape: the grip blocks
++- (BOOL)tabletPortrait { return g_bge_pad && self.portraitControls; }
++// Beyond Good & Evil, an iPad in portrait: how far down every control moves so the block from the triggers' row's top to the stick's bottom has its centre K_PAD_PORTRAIT_Y down the
++// band under the picture, its bottom K_PAD_EDGE above the band's at the lowest (measured on the positions without it)
++- (CGFloat)portraitShift { if (!self.tabletPortrait || _rawPortrait) return 0;
++    _rawPortrait = YES;
++    CGRect s = self.safe; CGFloat g = self.faceGap;
++    CGFloat top = MIN([self dropCenter:B_ZL].y - [self dropR:B_ZL] * K_DROP_TIP * M_SQRT1_2, self.menuCenter.y - self.topRowReach);
++    CGFloat bottom = MAX(self.stickHome.y + [self stickR:0], self.faceCenter.y + g + [self faceR:B_B]);
++    _rawPortrait = NO;
++    CGFloat dy = CGRectGetMinY(s) + s.size.height * K_PAD_PORTRAIT_Y - (top + bottom) / 2;
++    dy = MIN(dy, CGRectGetMaxY(s) - K_PAD_EDGE - bottom);
++    return MAX(dy, CGRectGetMinY(s) + K_BGE_EDGE - top); }
+ - (CGPoint)portraitThumbCenter:(BOOL)right {
+     CGRect s = self.safe;
+     return CGPointMake(CGRectGetMinX(s) + s.size.width * (right ? 0.72 : 0.28),
+-                       CGRectGetMinY(s) + s.size.height * 0.58);
++                       CGRectGetMinY(s) + s.size.height * 0.58 + self.portraitShift);
+ }
+ - (CGPoint)faceCenter { CGRect s = self.corner; CGFloat u = self.u;
+-    if (self.portraitControls) return [self portraitThumbCenter:YES];
+-    CGFloat edge = _layout.separated ? self.faceGap + self.faceHitR : 0;
+-    return side(s, 1, MAX(K_FACE_X * u, edge), CGRectGetMaxY(s) - MAX(K_PAD_Y * u, edge)); }
++    if (self.portraitControls) { CGPoint p = [self portraitThumbCenter:YES];
++        if (g_bge_pad) p.x = MIN(p.x, CGRectGetMaxX(self.safe) - K_PAD_EDGE - self.faceGap - [self faceR:B_A]);   // an iPad: K_PAD_EDGE from the side at the least
++        return [self keepFace:p]; }
++    if (self.tabletLandscape) { CGRect t = self.safe; CGFloat g = self.faceGap;   // an iPad: A K_PAD_EDGE from the side, B from the bottom (in Fit's bars too)
++        return [self keepFace:CGPointMake(CGRectGetMaxX(t) - K_PAD_EDGE - g - [self faceR:B_A], CGRectGetMaxY(t) - K_PAD_EDGE - g - [self faceR:B_B])]; }
++    CGFloat edge = _layout.separated ? self.faceGap + [self faceHitR:B_A] : 0;
++    CGPoint c = side(s, 1, self.bars ? 0 : MAX((g_bge ? K_BGE_FACE_X : K_FACE_X) * u, edge), CGRectGetMaxY(s) - MAX(K_PAD_Y * u, edge));   // in the bars: as far right as keep: allows
++    return [self keepFace:c]; }
+ - (CGFloat)faceGap { return K_FACE_GAP * self.u; }
++- (CGPoint)keepFace:(CGPoint)c { CGFloat g = self.faceGap;   // the diamond kept as a whole: its box against the safe area, its four keys against the rounded corners
++    CGPoint off[4] = {{g, 0}, {0, g}, {0, -g}, {-g, 0}}; CGFloat rad[4] = {[self faceR:B_A], [self faceR:B_B], [self faceR:B_X], [self faceR:B_Y]};
++    return [self keep:c left:g + rad[3] top:g + rad[2] right:g + rad[0] bottom:g + rad[1] circles:off radii:rad count:4]; }
+ - (CGFloat)faceR { return K_FACE_R * self.u; }
+ - (CGFloat)faceHitR { return MAX(self.faceR * 1.25, _layout.separated ? 22 : 0); }
++// Beyond Good & Evil's larger A and Y: drawn K_BGE_BIG times larger; the hit circle grows by 0.6 of that, so A's and B's still do not meet (35.7 + 33.75 < 50 √2 units)
++- (CGFloat)faceR:(int)b { return g_bge && (b == B_A || b == B_Y) ? self.faceR * K_BGE_BIG : self.faceR; }
++- (CGFloat)faceHitR:(int)b { return self.faceHitR + ([self faceR:b] - self.faceR) * 0.6; }
+ - (CGPoint)facePos:(int)b { CGPoint c = self.faceCenter; CGFloat g = self.faceGap;
+     switch (b) { case B_A: return CGPointMake(c.x + g, c.y); case B_B: return CGPointMake(c.x, c.y + g); case B_X: return CGPointMake(c.x, c.y - g); default: return CGPointMake(c.x - g, c.y); } }
+ - (CGPoint)stickHome {
+     if (self.portraitControls) {
+         CGPoint p = [self portraitThumbCenter:NO];
+-        if (_full) p.x -= self.dpadR + 6 * self.u;
+-        return p;
++        if (_full && !g_bge) p.x -= self.dpadR + 6 * self.u;   // room for the D-pad on its right (Beyond Good & Evil's item bar goes above the stick)
++        if (g_bge_pad) p.x = MAX(p.x, CGRectGetMinX(self.safe) + K_PAD_EDGE + [self stickR:0]);   // an iPad: K_PAD_EDGE from the side at the least
++        return [self keep:p radius:[self stickR:0]];
+     }
++    if (self.tabletLandscape) { CGRect t = self.safe; CGFloat R = [self stickR:0];   // an iPad: the ring K_PAD_EDGE from the side and the bottom (in Fit's bars too)
++        return [self keep:CGPointMake(CGRectGetMinX(t) + K_PAD_EDGE + R, CGRectGetMaxY(t) - K_PAD_EDGE - R) radius:R]; }
+     CGRect s = self.corner;
+-    return side(s, 0, K_STICK_X * self.u, CGRectGetMaxY(s) - K_PAD_Y * self.u);
++    return [self keep:side(s, 0, self.bars ? 0 : K_STICK_X * self.u, CGRectGetMaxY(s) - K_PAD_Y * self.u) radius:[self stickR:0]];
+ }
+ - (CGPoint)stickCentre:(int)i { return i ? _rCentre : self.stickHome; }
+ - (CGFloat)stickR:(int)i { return (i ? K_RSTICK_R : K_STICK_R) * self.u; }
+@@ -305,33 +561,84 @@ - (CGPoint)dpadCenter {
+     return side(s, 0, K_LOW_X * u, CGRectGetMaxY(s) - K_LOW_Y * u);
+ }
+ - (CGFloat)dpadR { return K_DPAD_R * self.u; }
++- (BOOL)hasDpad { return _full && !g_bge; }   // the drawn D-pad; Beyond Good & Evil has the item bar in its place
++static CGFloat lineWidth(NSString *s, CTFontRef f);   // Shapes, below
++// Beyond Good & Evil's item bar: ◀ Utiliser ▶, then Sac, K_BAR_H points tall (times the button size, not in u: it stays small on the Duo's large screen), ◀ / ▶ square, the words
++// K_BAR_PAD from their ends, K_BAR_GAP between the keys. Its left end in line with the left stick's ring, its lower edge K_BAR_LIFT ring radii above the ring, so neither the resting
++// stick nor a thumb pushing it up reaches the bar (keepRect: out of the Dynamic Island's band, which can push it right on a folded Duo)
++- (CGFloat)barH { return K_BAR_H * k_size_scale[_size]; }
++- (CGFloat)barWordSize { return self.barH * 0.4; }
++- (CGRect)barRect:(int)b {
++    CGFloat m = k_size_scale[_size], h = self.barH, gap = K_BAR_GAP * m, fs = self.barWordSize, x, y;
++    CTFontRef f = CTFontCreateUIFontForLanguage(kCTFontUIFontEmphasizedSystem, fs, NULL);
++    CGFloat use = ceil(lineWidth(k_bge[B_UP].text, f)) + 2 * K_BAR_PAD * m, bag = ceil(lineWidth(k_bge[B_DOWN].text, f)) + 2 * K_BAR_PAD * m; CFRelease(f);
++    CGFloat at[4] = {0, h + gap, h + use + 2 * gap, 2 * h + use + 3 * gap}, wd[4] = {h, use, h, bag}, w = at[3] + bag;
++    CGPoint st = self.stickHome; CGFloat R = [self stickR:0];
++    y = MIN(st.y - R * (1 + K_BAR_LIFT) - h / 2, CGRectGetMaxY(self.corner) - K_BAR_Y * self.u);
++    if (self.portraitControls) x = MAX(st.x - w / 2, CGRectGetMinX(self.safe) + 4 * self.u);   // centred above the stick
++    else x = st.x - R;   // in line with the ring's left edge
++    CGRect all = [self keepRect:CGRectMake(x, y - h / 2, w, h)]; x = all.origin.x; y = CGRectGetMidY(all);
++    int i = b == B_LEFT ? 0 : b == B_UP ? 1 : b == B_RIGHT ? 2 : 3;
++    return CGRectMake(x + at[i], y - h / 2, wd[i], h);
++}
+ static BOOL isDrop(int b) { return b == B_ZL || b == B_L || b == B_ZR || b == B_R; }
+ static BOOL isClick(int b) { return b == B_LS || b == B_RS; }
+ - (CGPoint)dropCenter:(int)b { CGRect s = self.safe; CGFloat u = self.u; BOOL z = b == B_ZL || b == B_ZR;
+     CGFloat edge = _layout.separated ? 22 : 0;
+-    return side(s, b == B_ZR || b == B_R, MAX((z ? K_ZL_X : K_L_X) * u, edge), CGRectGetMinY(s) + MAX((z ? K_ZL_Y : K_L_Y) * u, edge)); }
++    if (g_bge && !z) {   // Beyond Good & Evil: L / R in the top row, just inward of ZL / ZR, level with them; the second row on the left stays free over the game's health gauge
++        BOOL right = b == B_R; CGPoint zc = [self dropCenter:right ? B_ZR : B_ZL];
++        CGFloat dx = ([self dropR:B_ZL] + [self dropR:B_L]) * K_DROP_TIP * M_SQRT1_2 + K_BGE_PAIR_GAP * u;   // the two outlines (tips included) K_BGE_PAIR_GAP apart
++        return [self keep:CGPointMake(zc.x + (right ? -dx : dx), zc.y) radius:[self dropR:b] * K_DROP_TIP * M_SQRT1_2 + 1];
++    }
++    if (g_bge && (self.tabletLandscape || self.tabletPortrait)) {   // an iPad: ZL / ZR K_PAD_EDGE from the side; in landscape the row's top K_PAD_GRIP_H up from the grip block's bottom, below K_PAD_HUD
++        CGFloat ext = [self dropR:b] * K_DROP_TIP * M_SQRT1_2 + 1;
++        CGRect g = _layout.game; CGFloat top = MAX(CGRectGetMaxY(s) - K_PAD_EDGE - K_PAD_GRIP_H * u, CGRectGetMinY(g) + K_PAD_HUD * g.size.height);
++        CGFloat y = self.tabletLandscape ? top + ext : CGRectGetMinY(s) + MAX(K_ZL_Y * u, edge) + self.portraitShift;
++        return [self keep:side(s, b == B_ZR, K_PAD_EDGE + ext, y) radius:ext];
++    }
++    CGPoint c = side(s, b == B_ZR || b == B_R, self.bars ? 0 : MAX((z ? K_ZL_X : K_L_X) * u, edge), CGRectGetMinY(s) + MAX((z ? K_ZL_Y : K_L_Y) * u, edge));
++    return [self keep:c radius:[self dropR:b] * K_DROP_TIP * M_SQRT1_2 + 1]; }   // the tip, toward the near top corner, reaches 1.03 radii along each axis
+ - (CGFloat)dropR:(int)b { return (b == B_ZL || b == B_ZR ? K_ZL_R : K_L_R) * self.u; }
+ - (CGPoint)clickCenter:(int)b { CGRect s = self.safe; CGFloat u = self.u; CGFloat edge = _layout.separated ? 22 : 0;
+-    return side(s, b == B_RS, MAX(K_CLICK_X * u, edge), CGRectGetMinY(s) + MAX(K_ZL_Y * u, edge)); }
+-- (CGRect)pillRect:(int)b { CGRect s = self.safe; CGFloat u = self.u, w = K_PILL_W * u, h = K_PILL_H * u;
+-    CGPoint c = CGPointMake(CGRectGetMidX(s) + (b == B_PLUS ? K_PILL_DX : -K_PILL_DX) * u, CGRectGetMinY(s) + MAX(K_PILL_Y * u, _layout.separated ? 14 : 0));   // − on the left, + on the right
++    CGFloat dx = MAX(K_CLICK_X * u, edge);
++    if (g_bge) {   // Beyond Good & Evil: R3 just under ZR ("Courir"), K_BGE_PAIR_GAP below its round body, against the right edge (keep: the safe area's margin and the rounded corner)
++        BOOL right = b == B_RS; CGPoint z = [self dropCenter:right ? B_ZR : B_ZL];
++        CGFloat in = g_bge_pad ? K_PAD_EDGE + self.clickR : 0;   // an iPad: K_PAD_EDGE from the side, as ZR
++        return [self keep:CGPointMake(right ? CGRectGetMaxX(s) - in : CGRectGetMinX(s) + in, z.y + [self dropR:B_ZR] + K_BGE_PAIR_GAP * u + self.clickR) radius:self.clickR];
++    }
++    return [self keep:side(s, b == B_RS, dx, CGRectGetMinY(s) + MAX(K_ZL_Y * u, edge)) radius:self.clickR]; }
++- (CGFloat)clickR { return (g_bge ? K_BGE_CLICK_R + (g_bge_pad ? K_PAD_CLICK_R : 0) : K_CLICK_R) * self.u; }
++- (CGRect)pillRect:(int)b { CGRect s = self.safe; CGFloat u = self.u, w = K_PILL_W * u, h = K_PILL_H * u, dxp = K_PILL_DX * u;
++    if (g_bge) {   // Beyond Good & Evil: L / R share the top row; − / + keep K_BGE_PAIR_GAP from them, first closer to the menu button (K_BGE_PAIR_GAP from it), then narrower (to 0.8)
++        CGFloat mid = CGRectGetMidX(s), room = MIN(mid - ([self dropCenter:B_L].x + [self dropR:B_L] * K_DROP_TIP * M_SQRT1_2), ([self dropCenter:B_R].x - [self dropR:B_R] * K_DROP_TIP * M_SQRT1_2) - mid) - K_BGE_PAIR_GAP * u;
++        CGFloat inner = K_MENU_R * u + K_BGE_PAIR_GAP * u;   // the pills' inner edges from the midline, at the least
++        if (dxp + w / 2 > room) dxp = MAX(room - w / 2, inner + w / 2);
++        if (dxp + w / 2 > room) { w = MAX(room - inner, K_PILL_W * u * 0.8); dxp = inner + w / 2; }
++    }
++    CGPoint c = CGPointMake(CGRectGetMidX(s) + (b == B_PLUS ? dxp : -dxp), CGRectGetMinY(s) + MAX(K_PILL_Y * u, _layout.separated ? 14 : 0) + self.portraitShift);   // − on the left, + on the right
++    c = [self keep:c left:w / 2 top:self.topRowReach right:w / 2 bottom:h / 2];
+     return CGRectMake(c.x - w / 2, c.y - h / 2, w, h); }
+-- (CGPoint)menuCenter { CGRect s = self.safe; return CGPointMake(CGRectGetMidX(s), CGRectGetMinY(s) + MAX(K_PILL_Y * self.u, _layout.separated ? 14 : 0)); }
++- (CGPoint)menuCenter { CGRect s = self.safe; CGFloat r = K_MENU_R * self.u;
++    return [self keep:CGPointMake(CGRectGetMidX(s), CGRectGetMinY(s) + MAX(K_PILL_Y * self.u, _layout.separated ? 14 : 0) + self.portraitShift) left:r top:self.topRowReach right:r bottom:r]; }
++// − / + and the menu button stay level: each keeps the farthest reach above its centre of the three (a pill's half height and its letter badge, 4.5 units above it, or the button's radius)
++- (CGFloat)topRowReach { return MAX(K_PILL_H / 2 + 4.5, K_MENU_R) * self.u; }
+ 
+ static CGFloat dist(CGPoint a, CGPoint b) { return hypot(a.x - b.x, a.y - b.y); }
+ - (CGFloat)buttonDistance:(int)b point:(CGPoint)p {
+     CGFloat u = self.u;
+     if (isDrop(b)) return dist(p, [self dropCenter:b]) / MAX([self dropR:b] * 1.35, _layout.separated ? 22 : 0);
+-    if (isClick(b)) return dist(p, [self clickCenter:b]) / MAX(K_CLICK_R * u * 1.35, _layout.separated ? 22 : 0);
+-    CGRect r = CGRectInset([self pillRect:b], -8 * u, -8 * u);
++    if (isClick(b)) return dist(p, [self clickCenter:b]) / MAX(self.clickR * 1.35, _layout.separated ? 22 : 0);
++    CGRect r = isBar(b) ? CGRectInset([self barRect:b], -K_BAR_GAP * k_size_scale[_size] / 2, -8 * u) : CGRectInset([self pillRect:b], -8 * u, -8 * u);   // the bar's keys reach only into half the gap between them
+     if (!_layout.separated && !CGRectContainsPoint(r, p)) return CGFLOAT_MAX;
+     CGFloat w = MAX(r.size.width, _layout.separated ? 28 : 0), h = MAX(r.size.height, _layout.separated ? 28 : 0);
+     return MAX(fabs(p.x - CGRectGetMidX(r)) / (w / 2), fabs(p.y - CGRectGetMidY(r)) / (h / 2));
+ }
+ - (int)btnAt:(CGPoint)p {   // Locked at touch-down; nearest normalized target wins overlapping separated-layout hits.
+     int best = -1; CGFloat distance = 1;
+-    for (int i = 0; i < (int)(sizeof k_btns / sizeof *k_btns); i++) { int b = k_btns[i];
+-        if (fullOnly(b) && !_full) continue;
++    static const int bar[] = {B_LEFT, B_UP, B_RIGHT, B_DOWN};
++    int n = (int)(sizeof k_btns / sizeof *k_btns), all = n + (g_bge && _full ? 4 : 0);   // Beyond Good & Evil: in 3D the item bar's keys are locked keys too
++    for (int i = 0; i < all; i++) { int b = i < n ? k_btns[i] : bar[i - n];
++        if ((fullOnly(b) && !_full) || (g_bge && b == B_LS)) continue;   // Beyond Good & Evil has no L3
+         CGFloat d = [self buttonDistance:b point:p];
+         if (d <= 1 && (best < 0 || d < distance)) {
+             best = b; distance = d;
+@@ -343,13 +650,13 @@ - (int)btnAt:(CGPoint)p {   // Locked at touch-down; nearest normalized target w
+ - (CGFloat)menuDistance:(CGPoint)p { return dist(p, self.menuCenter) / MAX(K_MENU_R * self.u * 1.6, 22); }
+ - (BOOL)menuTakes:(CGPoint)p {   // the menu button takes a touch in its hit circle unless a locked key's target is nearer (the drawn keys are hidden in Tap and with a controller)
+     CGFloat d = [self menuDistance:p]; if (d > 1) return NO;
+-    if (_tap || _padOff || (_layout.separated && !CGRectContainsPoint(_layout.controls, p))) return YES;
++    if (self.bare || _padOff || (_layout.separated && !CGRectContainsPoint(_layout.controls, p))) return YES;
+     int hit = [self btnAt:p];
+     return hit < 0 || d < [self buttonDistance:hit point:p];
+ }
+ - (uint64_t)faceAt:(CGPoint)p {   // keys under the finger in the diamond (between two keys both count)
+-    uint64_t m = 0; CGFloat r = self.faceHitR;
+-    for (int b = B_A; b <= B_Y; b++) if (dist(p, [self facePos:b]) <= r) m |= 1ull << b;
++    uint64_t m = 0;
++    for (int b = B_A; b <= B_Y; b++) if (dist(p, [self facePos:b]) <= [self faceHitR:b]) m |= 1ull << b;
+     return m;
+ }
+ - (uint64_t)dpadAt:(CGPoint)p {   // 8 directions: 45° each, diagonals press two keys; a small centre circle counts as none
+@@ -421,10 +728,10 @@ - (BOOL)gameBegin:(UITouch *)t {
+ int front_web_touch(void);
+ - (BOOL)controlAt:(CGPoint)p {
+     if (_padOff || (_layout.separated && !CGRectContainsPoint(_layout.controls, p))) return NO;
+-    if (_tap) return NO;
++    if (self.bare) return NO;
+     if ([self btnAt:p] >= 0) return YES;
+     if (dist(p, self.faceCenter) / (self.faceGap + MAX(self.faceR * 1.6, self.faceHitR)) <= 1) return YES;
+-    if (_full && dist(p, self.dpadCenter) / MAX(self.dpadR * K_DPAD_GRAB, _layout.separated ? 22 : 0) < 1) return YES;
++    if (self.hasDpad && dist(p, self.dpadCenter) / MAX(self.dpadR * K_DPAD_GRAB, _layout.separated ? 22 : 0) < 1) return YES;
+     if (!_stick[0] && dist(p, self.stickHome) / MAX([self stickR:0] * K_STICK_GRAB, _layout.separated ? 22 : 0) < 1) return YES;
+     return _full && !_stick[1] && [self inRightArea:p];
+ }
+@@ -438,13 +745,13 @@ - (void)touchesBegan:(NSSet<UITouch *> *)ts withEvent:(UIEvent *)e {
+         if (_padOff) { game |= [self gameBegin:t]; continue; }
+         CGPoint p = [t locationInView:self];
+         if (_layout.separated && !CGRectContainsPoint(_layout.controls, p)) { game |= [self gameBegin:t]; continue; }
+-        int hit = _tap ? -1 : [self btnAt:p];   // the menu button took its own touches (menuTakes)
++        int hit = self.bare ? -1 : [self btnAt:p];   // the menu button took its own touches (menuTakes)
+         if (hit >= 0) { [_owner setObject:@(C_BTN | (uint64_t)hit << 8) forKey:t]; continue; }
+-        if (_tap) { game |= [self gameBegin:t]; continue; }
++        if (self.bare) { game |= [self gameBegin:t]; continue; }
+         // diamond, D-pad, left stick: take the one with the smallest distance / grab radius, if it is <= 1
+         CGFloat best = 1; int kind = C_NONE, idx = 0;
+         CGFloat f = dist(p, self.faceCenter) / (self.faceGap + MAX(self.faceR * 1.6, self.faceHitR)); if (f <= best) { best = f; kind = C_FACE; }
+-        if (_full) { CGFloat d = dist(p, self.dpadCenter) / MAX(self.dpadR * K_DPAD_GRAB, _layout.separated ? 22 : 0); if (d < best) { best = d; kind = C_DPAD; } }
++        if (self.hasDpad) { CGFloat d = dist(p, self.dpadCenter) / MAX(self.dpadR * K_DPAD_GRAB, _layout.separated ? 22 : 0); if (d < best) { best = d; kind = C_DPAD; } }
+         if (!_stick[0]) { CGFloat s = dist(p, self.stickHome) / MAX([self stickR:0] * K_STICK_GRAB, _layout.separated ? 22 : 0); if (s < best) { best = s; kind = C_STICK; } }
+         if (kind == C_NONE && _full && !_stick[1] && [self inRightArea:p]) { kind = C_STICK; idx = 1; _rCentre = p; }   // the right stick: centred where the touch lands
+         if (kind == C_FACE) { [_owner setObject:@(C_FACE) forKey:t]; [_faceOf setObject:@([self faceAt:p]) forKey:t]; }
+@@ -511,35 +818,136 @@ static void placeLabel(CATextLayer *t, CGPoint c, CGFloat fs) {
+     t.frame = CGRectMake(c.x - w / 2, c.y - h / 2, w, h);
+     CFRelease(f);
+ }
++// Beyond Good & Evil's words. A key's outline, for the width a word has at its height: a circle (centre, radius; a teardrop's round body) or a rounded rectangle
++typedef struct { BOOL round; CGPoint c; CGFloat r; CGRect rc; } BgeShape;
++static BgeShape shapeCircle(CGPoint c, CGFloat r) { return (BgeShape){YES, c, r, CGRectZero}; }
++static BgeShape shapeRect(CGRect rc, CGFloat r) { return (BgeShape){NO, CGPointZero, r, rc}; }
++static CGFloat shapeWidth(BgeShape s, CGFloat y0, CGFloat y1) {   // the key's narrowest width between heights y0 and y1
++    if (s.round) { CGFloat d = MAX(fabs(y0 - s.c.y), fabs(y1 - s.c.y)); return d >= s.r ? 0 : 2 * sqrt(s.r * s.r - d * d); }
++    if (y0 < CGRectGetMinY(s.rc) || y1 > CGRectGetMaxY(s.rc)) return 0;
++    CGFloat d = MAX(MAX(CGRectGetMinY(s.rc) + s.r - y0, y1 - (CGRectGetMaxY(s.rc) - s.r)), 0);   // how far into a rounded corner's height the word reaches
++    return s.rc.size.width - 2 * (d >= s.r ? s.r : s.r - sqrt(s.r * s.r - d * d));
++}
++static CGFloat lineWidth(NSString *s, CTFontRef f) {   // typographic width (advances)
++    CFAttributedStringRef a = CFAttributedStringCreate(NULL, (__bridge CFStringRef)s, (__bridge CFDictionaryRef)@{(__bridge id)kCTFontAttributeName: (__bridge id)f});
++    CTLineRef l = CTLineCreateWithAttributedString(a); CGFloat w = CTLineGetTypographicBounds(l, NULL, NULL, NULL);
++    CFRelease(l); CFRelease(a); return w;
++}
++static CGRect inkBounds(NSString *s, CTFontRef f) {   // the drawn glyphs' bounds, y up from the baseline
++    CFAttributedStringRef a = CFAttributedStringCreate(NULL, (__bridge CFStringRef)s, (__bridge CFDictionaryRef)@{(__bridge id)kCTFontAttributeName: (__bridge id)f});
++    CTLineRef l = CTLineCreateWithAttributedString(a); CGRect r = CTLineGetBoundsWithOptions(l, kCTLineBoundsUseGlyphPathBounds);
++    CFRelease(l); CFRelease(a); return r;
++}
++// One line of a word at size fs, its layer frame centred on c (a CATextLayer clips, it never shrinks); returns the line's height. With ink, the drawn glyphs' rectangle in view coordinates
++static CGFloat placeLine(CATextLayer *t, CGPoint c, CGFloat fs, CTFontUIFontType type, CGRect *ink) {
++    CTFontRef f = CTFontCreateUIFontForLanguage(type, fs, NULL); CGFloat w = lineWidth(t.string, f);
++    t.font = f; t.fontSize = fs;
++    CGFloat asc = CTFontGetAscent(f), h = asc + CTFontGetDescent(f) + CTFontGetLeading(f);
++    t.frame = CGRectMake(c.x - w / 2 - 2, c.y - h / 2, w + 4, h);   // 2 points of slack each side: the typographic width rounds below the drawn one
++    if (ink) { CGRect g = inkBounds(t.string, f); CGFloat base = c.y - h / 2 + asc;
++        *ink = CGRectMake(c.x - w / 2 + g.origin.x, base - CGRectGetMaxY(g), g.size.width, g.size.height); }
++    CFRelease(f); return h;
++}
++static CGFloat lineHeight(CGFloat fs, CTFontUIFontType type) { CTFontRef f = CTFontCreateUIFontForLanguage(type, fs, NULL);
++    CGFloat h = CTFontGetAscent(f) + CTFontGetDescent(f) + CTFontGetLeading(f); CFRelease(f); return h; }
++// How a word sits in its key: K_TEXT_MARGIN of the key's width at the word's height stays free on each side (1 or more: it fits)
++static CGFloat inkFit(CGRect ink, BgeShape s) { CGFloat w = shapeWidth(s, CGRectGetMinY(ink), CGRectGetMaxY(ink)) * (1 - 2 * K_TEXT_MARGIN); return ink.size.width > 0 ? w / ink.size.width : 1; }
++// Lay out a key's word (and its hovercraft role below, smaller) centred on c at size fs, or the largest size below it at which every line fits the key's outline with
++// K_TEXT_MARGIN free on each side, measured on the drawn glyphs; a word never goes under K_TEXT_MIN points (its second line K_ALT_MIN): there, a fit under K_BRIEF_FIT, the brief word replaces it.
++// Returns the main line's size (for the geometry log); *fit gets the worst line's fit (below 1: the word still overflows its margin)
++- (CGFloat)bgeWords:(int)b centre:(CGPoint)c size:(CGFloat)fs shape:(BgeShape)sh fit:(CGFloat *)fit {
++    NSString *words[2] = {k_bge[b].text, k_bge[b].brief};
++    CGFloat size = MAX(fs, K_TEXT_MIN), worst = 0;
++    for (int w = 0; w < 2 && words[w]; w++) {
++        _label[b].string = words[w];
++        for (size = MAX(fs, K_TEXT_MIN); ; size = MAX(size - 0.25, K_TEXT_MIN)) {
++            CGRect i1, i2; worst = 1e9;
++            if (_alt[b]) {   // two lines: stacked around c
++                CGFloat as = MAX(size * 0.72, K_ALT_MIN), h1 = lineHeight(size, kCTFontUIFontEmphasizedSystem), h2 = lineHeight(as, kCTFontUIFontSystem), top = c.y - (h1 + h2 * 0.86) / 2;
++                placeLine(_label[b], CGPointMake(c.x, top + h1 / 2), size, kCTFontUIFontEmphasizedSystem, &i1);
++                placeLine(_alt[b], CGPointMake(c.x, top + h1 + h2 * 0.86 / 2 - h2 * 0.07), as, kCTFontUIFontSystem, &i2);
++                worst = MIN(inkFit(i1, sh), inkFit(i2, sh));
++            } else { placeLine(_label[b], c, size, kCTFontUIFontEmphasizedSystem, &i1); worst = inkFit(i1, sh); }
++            if (worst >= 1 || size <= K_TEXT_MIN) break;
++        }
++        if (worst >= (w ? 1 : K_BRIEF_FIT)) break;
++    }
++    if (worst < K_BRIEF_FIT && k_bge[b].brief) {   // neither fits: the brief word at the smallest size, the nearest to fitting
++        _label[b].string = k_bge[b].brief;
++        LOG("front end: pad key %s: \"%s\" overflows its margin at %.1f points (fit %.2f)", k_bge[b].tag.UTF8String ?: "", k_bge[b].brief.UTF8String, size, worst);
++    }
++    if (fit) *fit = worst;
++    return size;
++}
++// A key's text in Beyond Good & Evil: its words (bgeWords) and the Switch letter in a small dark badge centred on tag
++- (void)bgeText:(int)b centre:(CGPoint)c size:(CGFloat)fs shape:(BgeShape)sh tag:(CGPoint)tag {
++    if (!_label[b]) return;
++    CGFloat u = self.u, fit; CGFloat size = [self bgeWords:b centre:c size:fs shape:sh fit:&fit];
++    if (getenv("DM_PAD_GEOMETRY_LOG")) {
++        CGRect ink = CGRectUnion(_label[b].frame, _alt[b] ? _alt[b].frame : _label[b].frame);
++        LOG("pad geometry: key %-3s \"%s\"%s%s %.1f pt (alt %.1f pt), fit %.2f (1 = %.0f %% margin each side), text box %.0f,%.0f %.0fx%.0f", k_bge[b].tag.UTF8String ?: "-", ((NSString *)_label[b].string).UTF8String,
++            _alt[b] ? " / " : "", _alt[b] ? ((NSString *)_alt[b].string).UTF8String : "", size, _alt[b] ? MAX(size * 0.72, K_ALT_MIN) : 0, fit, K_TEXT_MARGIN * 100, ink.origin.x, ink.origin.y, ink.size.width, ink.size.height);
++    }
++    if (!_tag[b]) return;
++    CATextLayer *t = (CATextLayer *)_tag[b].sublayers.firstObject; CGFloat th = 11 * u;
++    CTFontRef f = CTFontCreateUIFontForLanguage(kCTFontUIFontEmphasizedSystem, 8 * u, NULL); CGFloat tw = MAX(lineWidth(t.string, f) + 5 * u, th); CFRelease(f);
++    CGRect r = CGRectMake(tag.x - tw / 2, tag.y - th / 2, tw, th);
++    _tag[b].frame = self.layer.bounds; CGPathRef p = CGPathCreateWithRoundedRect(r, th / 2, th / 2, NULL); _tag[b].path = p; CGPathRelease(p);
++    placeLine(t, CGPointMake(CGRectGetMidX(r), CGRectGetMidY(r)), 8 * u, kCTFontUIFontEmphasizedSystem, NULL);
++}
++static CGPoint onRim(CGPoint c, CGFloat r, CGFloat angle) { return CGPointMake(c.x + r * cos(angle), c.y + r * sin(angle)); }
+ 
+ - (void)layoutSubviews {
+     [super layoutSubviews];
+     UIWindowScene *ws = self.window.windowScene; if (ws) atomic_store(&g_iface_orient, (int)ws.effectiveGeometry.interfaceOrientation);
+     CGFloat u = self.u;
++    if (g_bge) {   // the screen's corner radius (UIScreen's _displayCornerRadius, no public API); without it about 13 % of the short side, as on the iPhone Pro Max and the Duo
++        CGFloat r = 0; UIScreen *sc = self.window.windowScene.screen;
++        @try { id v = sc ? [sc valueForKey:@"_displayCornerRadius"] : nil; if ([v respondsToSelector:@selector(doubleValue)]) r = [v doubleValue]; } @catch (NSException *e) { (void)e; }
++        _cornerR = r > 0 ? r : 0.13 * MIN(self.bounds.size.width, self.bounds.size.height);
++    }
+     [CATransaction begin]; [CATransaction setDisableActions:YES];
+     CGFloat scale = MAX(self.traitCollection.displayScale, 1);
+-    for (int b = 0; b < B_N; b++) if (_label[b] && _label[b].contentsScale != scale) {
+-        _label[b].contentsScale = scale; [_label[b] setNeedsDisplay];
+-    }
++    for (int b = 0; b < B_N; b++) for (CATextLayer *t in @[_label[b] ?: NSNull.null, _alt[b] ?: NSNull.null, _tag[b].sublayers.firstObject ?: NSNull.null])
++        if ([t isKindOfClass:CATextLayer.class] && t.contentsScale != scale) { t.contentsScale = scale; [t setNeedsDisplay]; }
+     _controls.frame = self.layer.bounds;
+-    for (int b = B_A; b <= B_Y; b++) { CGPoint c = [self facePos:b]; setPath(_key[b], circlePath(c, self.faceR)); placeLabel(_label[b], c, 20 * u); }
++    for (int b = B_A; b <= B_Y; b++) { CGPoint c = [self facePos:b]; CGFloat r = [self faceR:b]; setPath(_key[b], circlePath(c, r));
++        if (g_bge) [self bgeText:b centre:c size:13.5 * u shape:shapeCircle(c, r) tag:onRim(c, r * 0.8, -M_PI_4)];   // the letter at the top-right rim
++        else placeLabel(_label[b], c, 20 * u); }
+     for (int i = 0; i < (int)(sizeof k_btns / sizeof *k_btns); i++) { int b = k_btns[i];
+         if (isDrop(b)) {
+-            BOOL right = b == B_ZR || b == B_R; CGPoint c = [self dropCenter:b];
+-            setPath(_key[b], dropPath(c, [self dropR:b], right ? -M_PI_4 : -3 * M_PI_4, 4 * u)); placeLabel(_label[b], c, 16 * u);   // tip toward the near top corner
++            BOOL right = b == B_ZR || b == B_R; CGPoint c = [self dropCenter:b]; CGFloat r = [self dropR:b];
++            setPath(_key[b], dropPath(c, r, right ? -M_PI_4 : -3 * M_PI_4, 4 * u));   // tip toward the near top corner
++            if (g_bge) [self bgeText:b centre:c size:12 * u shape:shapeCircle(c, r) tag:onRim(c, r * 0.95, right ? M_PI - 0.87 : 0.87)];   // the letter on the rim away from the tip, below the second line
++            else placeLabel(_label[b], c, 16 * u);
+         } else if (isClick(b)) {
+-            CGPoint c = [self clickCenter:b]; setPath(_key[b], circlePath(c, K_CLICK_R * u)); placeLabel(_label[b], c, 13 * u);
++            CGPoint c = [self clickCenter:b]; setPath(_key[b], circlePath(c, self.clickR));
++            if (g_bge) [self bgeText:b centre:c size:10.5 * u shape:shapeCircle(c, self.clickR) tag:onRim(c, self.clickR * 0.9, 3 * M_PI_4)];
++            else placeLabel(_label[b], c, 13 * u);
+         } else {
+             CGRect rc = [self pillRect:b];
+-            setPath(_key[b], CGPathCreateWithRoundedRect(rc, rc.size.height / 2, rc.size.height / 2, NULL)); placeLabel(_label[b], CGPointMake(CGRectGetMidX(rc), CGRectGetMidY(rc)), 18 * u);
++            setPath(_key[b], CGPathCreateWithRoundedRect(rc, rc.size.height / 2, rc.size.height / 2, NULL));
++            if (g_bge) [self bgeText:b centre:CGPointMake(CGRectGetMidX(rc), CGRectGetMidY(rc)) size:12.5 * u shape:shapeRect(rc, rc.size.height / 2) tag:CGPointMake(CGRectGetMaxX(rc) - 5 * u, CGRectGetMinY(rc) + 1 * u)];
++            else placeLabel(_label[b], CGPointMake(CGRectGetMidX(rc), CGRectGetMidY(rc)), 18 * u);
+         }
+     }
+-    static const struct { int b; CGFloat angle; } arms[] = {{B_UP, 0}, {B_RIGHT, M_PI_2}, {B_DOWN, M_PI}, {B_LEFT, -M_PI_2}};   // the same arm in 90° steps
+-    for (int i = 0; i < 4; i++) setPath(_key[arms[i].b], armPath(self.dpadCenter, self.dpadR, K_ARM_W * u, K_ARM_IN * u, arms[i].angle, 6 * u));
++    if (g_bge) for (int b = B_LEFT; b <= B_DOWN; b++) {   // the item bar in place of the D-pad's arms
++        CGRect rc = [self barRect:b]; CGFloat rr = rc.size.height * 0.3, bu = self.barH / K_BAR_H;   // bu: the bar's own unit (the button size, not u)
++        setPath(_key[b], CGPathCreateWithRoundedRect(rc, rr, rr, NULL));
++        BOOL arrow = b == B_LEFT || b == B_RIGHT;
++        [self bgeText:b centre:CGPointMake(CGRectGetMidX(rc), CGRectGetMidY(rc) + (arrow ? 0 : 1 * bu)) size:arrow ? self.barH * 0.45 : self.barWordSize shape:shapeRect(rc, rr) tag:CGPointMake(CGRectGetMaxX(rc) - 3 * bu, CGRectGetMinY(rc) + 1 * bu)];
++    } else {
++        static const struct { int b; CGFloat angle; } arms[] = {{B_UP, 0}, {B_RIGHT, M_PI_2}, {B_DOWN, M_PI}, {B_LEFT, -M_PI_2}};   // the same arm in 90° steps
++        for (int i = 0; i < 4; i++) setPath(_key[arms[i].b], armPath(self.dpadCenter, self.dpadR, K_ARM_W * u, K_ARM_IN * u, arms[i].angle, 6 * u));
++    }
+     CGFloat mr = K_MENU_R * u; CGPoint mc = self.menuCenter;
+     _menu.frame = CGRectMake(mc.x - mr, mc.y - mr, 2 * mr, 2 * mr); _menu.layer.cornerRadius = mr;
+     _menu.layer.shadowPath = [UIBezierPath bezierPathWithOvalInRect:_menu.bounds].CGPath;
+     [_menu setImage:[UIImage systemImageNamed:@"gearshape.fill" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:13 * u weight:UIImageSymbolWeightSemibold]] forState:UIControlStateNormal];
++    _hint.font = [UIFont systemFontOfSize:12 * MAX(u, 0.85) weight:UIFontWeightSemibold];
++    CGSize hs = [_hint sizeThatFits:CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX)]; hs.width += 20; hs.height += 8;   // just under the menu button, kept on screen
++    CGFloat hx = MAX(MIN(mc.x - hs.width / 2, CGRectGetMaxX(self.bounds) - hs.width - 4), CGRectGetMinX(self.bounds) + 4);
++    _hint.frame = CGRectMake(hx, mc.y + mr + 6, hs.width, hs.height); _hint.layer.cornerRadius = hs.height / 2;
+     setPath(_ring, circlePath(self.stickHome, [self stickR:0]));
+     CGFloat k = K_KNOB_R * u; _knob.bounds = CGRectMake(0, 0, 2 * k, 2 * k);
+     setPath(_knob, circlePath(CGPointMake(k, k), k));
+@@ -547,13 +955,64 @@ - (void)layoutSubviews {
+     in.frame = _knob.bounds; in.path = ip; CGPathRelease(ip);
+     [CATransaction commit];
+     [self refresh];
++    if (g_bge && getenv("DM_PAD_GEOMETRY_LOG")) [self logGeometry];
++}
++// DM_PAD_GEOMETRY_LOG (the layout harness): each shown control's outline (letter badge included) and its distance to the safe area's edges, and the gap between the left stick's ring and the item bar
++- (void)logGeometry {
++    CGRect s = self.safe; CGFloat least = CGFLOAT_MAX;
++    CGRect g = _layout.game;
++    CGRect isl = self.islandBand;
++    LOG("pad geometry: view %.0fx%.0f, safe %.0f,%.0f %.0fx%.0f, insets %.0f/%.0f/%.0f/%.0f, corner radius %.1f, picture %.0f,%.0f %.0fx%.0f%s, u %.3f (size %d), island band %s, layout %s", self.bounds.size.width, self.bounds.size.height, s.origin.x, s.origin.y, s.size.width, s.size.height,
++        self.safeAreaInsets.top, self.safeAreaInsets.left, self.safeAreaInsets.bottom, self.safeAreaInsets.right, _cornerR, g.origin.x, g.origin.y, g.size.width, g.size.height, self.bars ? " (bars at its sides)" : "", self.u, _size,
++        CGRectIsNull(isl) ? "none" : [NSString stringWithFormat:@"%.0f,%.0f %.0fx%.0f", isl.origin.x, isl.origin.y, isl.size.width, isl.size.height].UTF8String, _tap ? "Tap" : _hidden ? "hidden" : _full ? "3D" : "2D");
++    if (self.bare) return;
++    NSMutableArray *rows = [NSMutableArray array];
++    for (int b = 0; b < B_N; b++) { if (_key[b].hidden || !_key[b].path) continue;
++        CGRect r = CGPathGetBoundingBox(_key[b].path); if (_tag[b].path) r = CGRectUnion(r, CGPathGetBoundingBox(_tag[b].path));
++        [rows addObject:@[k_bge[b].tag ?: k_bge[b].text ?: @"?", [NSValue valueWithCGRect:r]]]; }
++    CGRect ring = CGPathGetBoundingBox(_ring.path); [rows addObject:@[@"stick", [NSValue valueWithCGRect:ring]]];
++    [rows addObject:@[@"menu", [NSValue valueWithCGRect:_menu.frame]]];
++    for (NSArray *row in rows) { CGRect r = [row[1] CGRectValue];
++        CGFloat l = CGRectGetMinX(r) - CGRectGetMinX(s), t = CGRectGetMinY(r) - CGRectGetMinY(s), rt = CGRectGetMaxX(s) - CGRectGetMaxX(r), bt = CGRectGetMaxY(s) - CGRectGetMaxY(r), m = MIN(MIN(l, t), MIN(rt, bt));
++        least = MIN(least, m);
++        // to the rounded screen edge, for the outline points in a corner's square (a square box is taken as its inscribed circle, a teardrop's tip then left out)
++        CGFloat R = _cornerR, W = self.bounds.size.width, H = self.bounds.size.height, cd = CGFLOAT_MAX; BOOL circ = fabs(r.size.width - r.size.height) < 1;
++        for (int k = 0; k < 64 && R > 0; k++) { CGPoint q; CGFloat a = k * M_PI / 32, f = (k % 16) / 16.0; int e = k / 16;
++            if (circ) q = CGPointMake(CGRectGetMidX(r) + r.size.width / 2 * cos(a), CGRectGetMidY(r) + r.size.height / 2 * sin(a));
++            else q = e == 0 ? CGPointMake(CGRectGetMinX(r) + f * r.size.width, CGRectGetMinY(r)) : e == 1 ? CGPointMake(CGRectGetMaxX(r), CGRectGetMinY(r) + f * r.size.height)
++                   : e == 2 ? CGPointMake(CGRectGetMaxX(r) - f * r.size.width, CGRectGetMaxY(r)) : CGPointMake(CGRectGetMinX(r), CGRectGetMaxY(r) - f * r.size.height);
++            CGFloat ax = MIN(q.x, W - q.x), ay = MIN(q.y, H - q.y); if (ax < R && ay < R) cd = MIN(cd, R - hypot(R - ax, R - ay)); }
++        char cs[48]; if (cd < CGFLOAT_MAX) snprintf(cs, sizeof cs, ", rounded corner %.1f%s", cd, cd < K_CORNER_EDGE - 0.05 ? " << under 16" : ""); else snprintf(cs, sizeof cs, "%s", "");
++        BOOL inIsland = !CGRectIsNull(isl) && CGRectIntersectsRect(isl, r);
++        LOG("pad geometry: %-6s %.0f,%.0f %.0fx%.0f  to the safe edges: left %.1f top %.1f right %.1f bottom %.1f%s%s%s", [row[0] UTF8String], r.origin.x, r.origin.y, r.size.width, r.size.height, l, t, rt, bt, m < K_BGE_EDGE - 0.05 ? "  << under the margin" : "", cs, inIsland ? "  << in the island's band" : ""); }
++    for (NSUInteger i = 0; i < rows.count; i++) for (NSUInteger j = i + 1; j < rows.count; j++) {   // outlines (boxes) that overlap
++        CGRect a = [rows[i][1] CGRectValue], c = [rows[j][1] CGRectValue], x = CGRectIntersection(a, c);
++        BOOL ca = fabs(a.size.width - a.size.height) < 1, cc = fabs(c.size.width - c.size.height) < 1;   // square boxes: circles, which may not meet though their boxes do
++        if (ca && cc && hypot(CGRectGetMidX(a) - CGRectGetMidX(c), CGRectGetMidY(a) - CGRectGetMidY(c)) >= (a.size.width + c.size.width) / 2) continue;
++        if (!CGRectIsNull(x) && x.size.width > 0.5 && x.size.height > 0.5) LOG("pad geometry: %s and %s overlap (boxes, %.0fx%.0f)", [rows[i][0] UTF8String], [rows[j][0] UTF8String], x.size.width, x.size.height); }
++    if (!_key[B_L].hidden) {   // the top row's gaps (outline boxes; a teardrop's box includes its tip)
++        CGRect zl = CGPathGetBoundingBox(_key[B_ZL].path), l = CGPathGetBoundingBox(_key[B_L].path), mi = CGPathGetBoundingBox(_key[B_MINUS].path), pl = CGPathGetBoundingBox(_key[B_PLUS].path), r = CGPathGetBoundingBox(_key[B_R].path), zr = CGPathGetBoundingBox(_key[B_ZR].path);
++        LOG("pad geometry: top row gaps: ZL-L %.1f, L-Carte %.1f, Carte-menu %.1f, menu-Pause %.1f, Pause-R %.1f, R-ZR %.1f points; pills %.0f wide", CGRectGetMinX(l) - CGRectGetMaxX(zl), CGRectGetMinX(mi) - CGRectGetMaxX(l),
++            CGRectGetMinX(_menu.frame) - CGRectGetMaxX(mi), CGRectGetMinX(pl) - CGRectGetMaxX(_menu.frame), CGRectGetMinX(r) - CGRectGetMaxX(pl), CGRectGetMinX(zr) - CGRectGetMaxX(r), mi.size.width); }
++    if (_full) { CGRect bar = CGRectUnion([self barRect:B_LEFT], [self barRect:B_DOWN]); CGFloat gap = CGRectGetMinY(ring) - CGRectGetMaxY(bar);
++        LOG("pad geometry: item bar to the stick's ring: %.1f points (wanted %.1f, half the ring radius)%s", gap, [self stickR:0] * K_BAR_LIFT, gap < [self stickR:0] * K_BAR_LIFT - 0.05 ? "  << too close" : ""); }
++    LOG("pad geometry: least distance to the safe edges %.1f points (wanted %.0f)", least, K_BGE_EDGE);
++    if (g_bge_pad) {   // an iPad: the stick's reach to the triggers, the free bands inside a grip block
++        CGPoint st = self.stickHome, zl = [self dropCenter:B_ZL], zr = [self dropCenter:B_ZR], fc = self.faceCenter; CGFloat g = self.faceGap;
++        CGRect l = CGPathGetBoundingBox(_key[B_L].path), zlb = CGPathGetBoundingBox(_key[B_ZL].path), r3 = CGPathGetBoundingBox(_key[B_RS].path);
++        CGFloat barTop = _full ? CGRectGetMinY([self barRect:B_LEFT]) : CGRectGetMinY(ring);
++        LOG("pad geometry: iPad %s: grip block %.0f points (at most %.0f u), stick to ZL %.0f points (centres), diamond to ZR %.0f points, ZL / L bottom to the item bar %.1f, R3 bottom to X %.1f, stick %.0f and diamond %.0f from the side, %.0f and %.0f from the bottom; portrait shift %.1f",
++            self.tabletLandscape ? "landscape" : self.tabletPortrait ? "portrait" : "other", CGRectGetMaxY(s) - K_PAD_EDGE - CGRectGetMinY(zlb), K_PAD_GRIP_H, dist(st, zl), dist(fc, zr), barTop - MAX(CGRectGetMaxY(l), CGRectGetMaxY(zlb)),
++            fc.y - g - [self faceR:B_X] - CGRectGetMaxY(r3), CGRectGetMinX(ring) - CGRectGetMinX(s), CGRectGetMaxX(s) - (fc.x + g + [self faceR:B_A]), CGRectGetMaxY(s) - CGRectGetMaxY(ring), CGRectGetMaxY(s) - (fc.y + g + [self faceR:B_B]),
++            self.tabletPortrait ? self.portraitShift : 0); }
+ }
+ - (void)safeAreaInsetsDidChange { [super safeAreaInsetsDidChange]; [self setNeedsLayout]; }
+ - (void)refresh {   // pressed state → fill, sticks → knob position
+     uint64_t all = _faceBits | _dpadBits | _btnBits;
+     [CATransaction begin]; [CATransaction setDisableActions:YES];
+     for (int b = 0; b < B_N; b++) { BOOL on = (all >> b) & 1;
+-        _key[b].fillColor = (on ? k_on : k_idle).CGColor; _label[b].foregroundColor = (on ? k_textOn : k_text).CGColor; }
++        _key[b].fillColor = (on ? k_on : k_idle).CGColor; _label[b].foregroundColor = (on ? k_textOn : k_text).CGColor;
++        _alt[b].foregroundColor = [(on ? k_textOn : k_text) colorWithAlphaComponent:on ? 0.7 : 0.72].CGColor; }
+     CGPoint h = self.stickHome, o = [self knobOffset:0];
+     _knob.position = CGPointMake(h.x + o.x, h.y + o.y); _knob.fillColor = (_stick[0] ? k_on : k_idle).CGColor;
+     [CATransaction commit];
+@@ -712,7 +1171,8 @@ - (void)padsChanged:(NSNotification *)note {
+         if (!usable || g_merge) LOG("controller %s: %s%s", gone ? "disconnected" : "connected", pad_name(c), usable ? "" : " (no supported gamepad profile: not used)");
+     }
+     BOOL any = g_merge ? pads_merged(gone) : pads_slotted(gone);
+-    dispatch_async(dispatch_get_main_queue(), ^{ self->_padOff = any; self->_controls.hidden = any; [self reset]; });   // the touch gamepad hides while any controller is in use
++    if (getenv("DM_KEEP_TOUCH_PAD")) any = NO;   // the layout harness in the Simulator, where the Mac's controller counts as connected
++    dispatch_async(dispatch_get_main_queue(), ^{ self->_padOff = any; self->_controls.hidden = any; [self reset]; if (any) [self dropHint]; });   // the touch gamepad hides while any controller is in use
+ }
+ @end
+ 
+@@ -821,6 +1281,13 @@ int front_ctrl_support(int min, int max) {
+ int dm_pad_layout(void) { return g_view ? [g_view padLayout] : 0; }
+ bool dm_pad_layout_offered(int layout) { return layout == 0 || layout == 1 || (layout == 2 && touch_screen()); }
+ void dm_pad_layout_set(int layout) { [g_view setPadLayout:layout]; }
++int dm_pad_size(void) { return g_view ? [g_view padSize] : K_SIZE_NORMAL; }
++void dm_pad_size_set(int size) { [g_view setPadSize:size]; }
++int dm_pad_opacity(void) { return g_view ? [g_view padOpacity] : K_OPACITY_NORMAL; }
++void dm_pad_opacity_set(int level) { [g_view setPadOpacity:level]; }
++bool dm_pad_shown(void) { return g_view ? [g_view padShown] : true; }
++void dm_pad_shown_set(bool shown) { [g_view setPadShown:shown]; }
++bool dm_pad_menu_french(void) { return !strcmp(DM_GAME_ID, "0100E0A01DD20000"); }   // Beyond Good & Evil: the menu's pad rows in French (GameMenu.swift)
+ void dm_gamepad_active(void) { dispatch_async(dispatch_get_main_queue(), ^{ for (GCController *c in GCController.controllers) dm_motion_rearm(c); }); }   // On become active: motion_apple.h
+ void dm_gamepad_reset(void) {   // On resign active: release everything (a key held while switching away and released in background gets no "release")
+     dispatch_async(dispatch_get_main_queue(), ^{ [g_view reset]; });
+diff --git a/dm/ios/Sources/GameMenu.swift b/dm/ios/Sources/GameMenu.swift
+index 1dbdfef..0eba6a9 100644
+--- a/dm/ios/Sources/GameMenu.swift
++++ b/dm/ios/Sources/GameMenu.swift
+@@ -1,4 +1,4 @@
+-// The in-game menu, opened by the gamepad's menu button at the top centre (DmGamepad.m): the controller layout, then the settings-screen settings the running game takes at once
++// The in-game menu, opened by the gamepad's menu button at the top centre (DmGamepad.m): hide / show the controls, the buttons' opacity and size, the controller layout, then the settings-screen settings the running game takes at once
+ // (front_ios.m dm_setting_live), grouped as on the settings screen but without its headings, one row each, so the menu stays short over the game (its text size is fixed: front_ios.m
+ // startGame). A pick is saved as Play saves it (LauncherModel.choose), so the settings screen shows it at the next start; a setting an env file fixes is shown, not changed. Settings
+ // that need the next start (language, pipelines, the frame rate and so on), and the sliders, stay on the settings screen, which the menu's title points to.
+@@ -29,6 +29,48 @@ enum GameMenuText: Int, CaseIterable {
+     var text: String { Self.line(self, in: getenv("DM_GAME_MENU_TEXT").flatMap { String(validatingCString: $0) }) }
+ }
+ 
++// The gamepad's own rows, first in the menu: hide / show the controls (as the long press on the menu button does), the buttons' opacity and their size. In French for Beyond Good & Evil
++// (dm_pad_menu_french), in English for the other games
++enum PadMenuText: Int, CaseIterable {
++    case hide, show, opacity, outline, light, normal, strong, solid, size, small, medium, large
++
++    var english: String {
++        switch self {
++        case .hide: return "Hide the controls"
++        case .show: return "Show the controls"
++        case .opacity: return "Button opacity"
++        case .outline: return "Very faint"
++        case .light: return "Faint"
++        case .normal: return "Light"
++        case .strong: return "Normal"
++        case .solid: return "Strong"
++        case .size: return "Button size"
++        case .small: return "Small"
++        case .medium: return "Normal"
++        case .large: return "Large"
++        }
++    }
++
++    var french: String {
++        switch self {
++        case .hide: return "Masquer la manette"
++        case .show: return "Afficher la manette"
++        case .opacity: return "Opacité des touches"
++        case .outline: return "Très discrète"
++        case .light: return "Discrète"
++        case .normal: return "Légère"
++        case .strong: return "Normale"
++        case .solid: return "Marquée"
++        case .size: return "Taille des touches"
++        case .small: return "Petite"
++        case .medium: return "Normale"
++        case .large: return "Grande"
++        }
++    }
++
++    var text: String { dm_pad_menu_french() ? french : english }
++}
++
+ @_cdecl("dm_game_menu")
+ public func dmGameMenu() -> UnsafeMutableRawPointer {
+     let title = gameMenuModel != nil ? GameMenuText.moreSettings.text : ""
+@@ -42,7 +84,17 @@ private func gameMenuItems() -> [UIMenuElement] {
+         UIAction(title: names[l], state: dm_pad_layout() == l ? .on : .off) { _ in dm_pad_layout_set(Int32(l)) }
+     }
+     let layout = UIMenu(title: GameMenuText.controllerLayout.text, options: .singleSelection, children: layouts)   // a choice's value shows in its submenu: a subtitle would make each row two lines
+-    var items: [UIMenuElement] = []
++    let shown = dm_pad_shown()
++    let hide = UIAction(title: (shown ? PadMenuText.hide : PadMenuText.show).text, image: UIImage(systemName: shown ? "eye.slash" : "eye")) { _ in dm_pad_shown_set(!shown) }
++    let levels: [PadMenuText] = [.outline, .light, .normal, .strong, .solid]
++    let opacity = UIMenu(title: PadMenuText.opacity.text, options: .singleSelection, children: levels.enumerated().map { i, t in
++        UIAction(title: t.text, state: dm_pad_opacity() == i ? .on : .off) { _ in dm_pad_opacity_set(Int32(i)) }
++    })
++    let sizes: [PadMenuText] = [.small, .medium, .large]
++    let size = UIMenu(title: PadMenuText.size.text, options: .singleSelection, children: sizes.enumerated().map { i, t in
++        UIAction(title: t.text, state: dm_pad_size() == i ? .on : .off) { _ in dm_pad_size_set(Int32(i)) }
++    })
++    var items: [UIMenuElement] = [UIMenu(options: .displayInline, children: [hide, opacity, size])]
+     var placed = false
+     if let m = gameMenuModel {
+         for section in m.sections {
+@@ -52,7 +104,7 @@ private func gameMenuItems() -> [UIMenuElement] {
+             if !rows.isEmpty { items.append(UIMenu(options: .displayInline, children: rows)) }
+         }
+     }
+-    if !placed { items.insert(UIMenu(options: .displayInline, children: [layout]), at: 0) }
++    if !placed { items.insert(UIMenu(options: .displayInline, children: [layout]), at: 1) }   // after the pad's own rows
+     return items
+ }
+ 

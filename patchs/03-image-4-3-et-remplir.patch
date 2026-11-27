@@ -1,0 +1,108 @@
+# Image 4:3 plein écran sur les écrans plus hauts que 16:9, et règle Remplir.
+# dm/ios/Sources/front_ios.m, pour 0100E0A01DD20000 seulement :
+#   forme auto : tout écran entre 1,3:1 et 1,77:1 reçoit DM_SCREEN_ASPECT=1.3333 (4:3 exact) ;
+#   picture_fill_allowed() : Remplir n'est appliqué que si l'image est en 4:3 et que la vue ne dépasse
+#   pas 16:9 (iPhone, iPhone Duo plié et déplié), ou, sur iPad, si le recadrage reste sous 8 % de la
+#   hauteur ; sinon Ajuster. Décidé à chaque mise en page (pliage, rotation, Stage Manager).
+# dm/ios/tests/duo : DM_GAME_ID neutre dans la fixture du banc générique.
+# Le rendu 4:3 lui-même vient du patch du jeu profil/patches.py (capacité SCREEN_ASPECT).
+# Dépendances : 02 (mêmes lignes de front_ios.m et de la fixture).
+# Base : nxnative, commit eed6ffc95a0f08e3a9419263ae740017e8e43f95 (https://github.com/seedds/nxnative).
+
+diff --git a/dm/ios/Sources/front_ios.m b/dm/ios/Sources/front_ios.m
+index eae7fcc..15b469c 100644
+--- a/dm/ios/Sources/front_ios.m
++++ b/dm/ios/Sources/front_ios.m
+@@ -149,6 +149,32 @@ - (void)hingeChanged:(UIHinge *)hinge API_AVAILABLE(ios(27.1)) {
+     [self.view setNeedsLayout];
+ }
+ #endif
++// Beyond Good & Evil 20th Anniversary Edition: Fill (the player's wish, want) is applied only where it crops nothing the game draws its interface on. Its 16:9 HUD reaches the
++// picture's edges, so the 16:9 picture always stays in Fit; its taller 4:3 picture keeps all its interface in its central 16:9 band, so Fill is safe while the view is no more
++// elongated than 16:9 (an iPhone Duo, folded 1.46:1 or unfolded 1.42:1) and would cut it on a 2.17:1 iPhone (4:3 filled there loses 39 % of the height). Decided at every layout
++// (fold, rotation, Stage Manager: viewDidLayoutSubviews), logged when the decision or its reason changes. On an iPad, held further away, its touch keys stand over the picture's
++// edges where the game prompts: Fill only while it crops at most 8 % of the 4:3 picture's height (a view up to 1.449:1, an 11-inch iPad Air's 1.439:1), else Fit with bars at its
++// sides, which the gamepad's grip blocks go into (an iPad mini's 1.532:1 would lose 13 %, and its "(A) Sélect." prompt went under a key). Other games: the wish as it is
++static BOOL picture_fill_allowed(BOOL want, CGSize view) {
++    if (!want || strcmp(DM_GAME_ID, "0100E0A01DD20000")) return want;
++    const char *a = getenv("DM_SCREEN_ASPECT");
++    double r = MAX(view.width, view.height) / MAX(MIN(view.width, view.height), 1);
++    BOOL pad = UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad;
++    BOOL tall = a && *a && strcmp(a, "0") && strcmp(a, "auto") && atof(a) > 0, narrow = pad ? r <= 4.0 / 3 / 0.92 : r <= 16.0 / 9 * 1.01, ok = tall && narrow;
++    static char last[240];
++    char line[240];
++    if (pad) snprintf(line, sizeof line, ok ? "picture Fill: the %s picture covers the %.0fx%.0f view (%.3f:1, an iPad: crops at most 8 %% of its height), its interface stays in view"
++                                            : !tall ? "picture Fill ignored, Fit: this game's 16:9 picture touches the screen edges with its interface (DM_SCREEN_ASPECT=%s); view %.0fx%.0f (%.3f:1)"
++                                                    : "picture Fill ignored, Fit: the %s picture would lose more than 8 %% of its height on this iPad's %.0fx%.0f view (%.3f:1, wider than 1.449:1); bars at its sides",
++             a && *a ? a : "unset", view.width, view.height, r);
++    else
++    snprintf(line, sizeof line, ok ? "picture Fill: the %s picture covers the %.0fx%.0f view (%.3f:1, no wider than 16:9), its interface stays in view"
++                                   : !tall ? "picture Fill ignored, Fit: this game's 16:9 picture touches the screen edges with its interface (DM_SCREEN_ASPECT=%s); view %.0fx%.0f (%.3f:1)"
++                                           : "picture Fill ignored, Fit: the %s picture would lose its interface on this %.0fx%.0f view (%.3f:1, wider than 16:9)",
++             a && *a ? a : "unset", view.width, view.height, r);
++    if (strcmp(line, last)) { strcpy(last, line); LOG("front end: %s", line); }
++    return ok;
++}
+ // The game view, the pad and the frame-rate counter are made once the launcher has set the switches they read (DM_SHOW_FPS, DM_METAL_HUD); the host's loading began at app launch (main.m)
+ - (void)startGame {
+     if (self.game) return;
+@@ -160,16 +186,20 @@ - (void)startGame {
+         // takes 1.3 to 1.77), else 16:9. The window's, not the screen's: on an iPad under Stage Manager or Split View the app does not fill the screen. Resolved here, before the
+         // host writes the state page (main.c dm_fps_state_apply)
+         const char *a = getenv("DM_SCREEN_ASPECT");
+-        if (a && !strcmp(a, "auto")) {
++        // Beyond Good & Evil: no value (DM_LAUNCHER=0 sets only the choices that differ from the launcher's defaults) means the launcher's default, auto
++        if ((a && !strcmp(a, "auto")) || ((!a || !*a) && !strcmp(DM_GAME_ID, "0100E0A01DD20000"))) {
+             CGSize sz = self.view.window ? self.view.window.bounds.size : UIScreen.mainScreen.bounds.size; double r = MAX(sz.width, sz.height) / MAX(MIN(sz.width, sz.height), 1);
+-            char v[16]; if (r >= 1.3 && r < 1.77) snprintf(v, sizeof v, "%.3f", r); else strcpy(v, "0");
+-            setenv("DM_SCREEN_ASPECT", v, 1); LOG("front end: picture shape auto: window %.0fx%.0f points (%.3f:1) → DM_SCREEN_ASPECT=%s", sz.width, sz.height, r, v);
++            // Beyond Good & Evil 20th Anniversary Edition renders 16:9 or exactly 4:3, nothing between: any taller window takes 4:3 (an unfolded iPhone Duo's 1.43:1 then
++            // shows 4:3 with thin bars, or covers the screen with Fill)
++            BOOL snap43 = !strcmp(DM_GAME_ID, "0100E0A01DD20000");
++            char v[16]; if (r >= 1.3 && r < 1.77) snprintf(v, sizeof v, snap43 ? "%.4f" : "%.3f", snap43 ? 4.0 / 3 : r); else strcpy(v, "0");
++            setenv("DM_SCREEN_ASPECT", v, 1); LOG("front end: picture shape auto: window %.0fx%.0f points (%.3f:1) → DM_SCREEN_ASPECT=%s%s", sz.width, sz.height, r, v, snap43 && strcmp(v, "0") ? " (snapped to 4:3 for this game)" : "");
+         }
+     }
+     dm_rotation_set(NULL);   // the launcher's pick (Play put it in the environment), a saved one with DM_LAUNCHER=0, or an env file's
+     const char *fit = getenv("DM_PICTURE_FIT");   // the launcher always sets it; without it (DM_LAUNCHER=0 sets only choices that differ from the default) the profile's picture_fit
+-    self.fill = dm_picture_fill(fit ? fit : DM_GAME_PICTURE_FIT);
+-    if (self.fill) LOG("front end: picture Fill (DM_PICTURE_FIT=fill), the 16:9 picture covers the screen in landscape and its edges are cropped");
++    self.fill = dm_picture_fill(fit ? fit : DM_GAME_PICTURE_FIT);   // the wish; each layout decides whether it applies (picture_fill_allowed)
++    if (self.fill) LOG("front end: picture Fill (DM_PICTURE_FIT=fill), the picture covers the screen in landscape and its edges are cropped");
+     self.view.clipsToBounds = YES;   // with Fill the game view is larger than the screen
+     self.view.window.traitOverrides.preferredContentSizeCategory = UIContentSizeCategorySmall;   // UIKit draws the in-game menu (GameMenu.swift) in this window: it keeps one compact text size over the game, whatever the system's text size
+     self.game = [[DmGameView alloc] initWithFrame:self.view.bounds];
+@@ -205,10 +235,11 @@ - (void)viewDidLayoutSubviews {
+     BOOL duoPortrait = b.size.height > b.size.width && (self.hingeStatus != 0 || !CGRectIsNull(division));
+     UIEdgeInsets gameInsets = dm_game_safe_insets(b, self.view.safeAreaInsets, duoPortrait);
+     BOOL onTV = self.game.superview != self.view;   // the TV's view lays the picture out; the phone is all pad
+-    DmLayout layout = onTV ? dm_layout_pad_only(b) : dm_layout_picture(dm_layout(b, gameInsets, self.partiallyOpen, division, g_picture_aspect), b, self.fill, g_picture_aspect);
++    BOOL fill = !onTV && picture_fill_allowed(self.fill, b.size);   // the wish, as this view's shape allows it (Beyond Good & Evil)
++    DmLayout layout = onTV ? dm_layout_pad_only(b) : dm_layout_picture(dm_layout(b, gameInsets, self.partiallyOpen, division, g_picture_aspect), b, fill, g_picture_aspect);
+     if (!onTV) self.game.frame = layout.game;
+     layout.topSafeOnly = duoPortrait;
+-    NSString *line = [NSString stringWithFormat:@"%@, hinge %ld%s, divisions %@, picture %@, controls %@", onTV ? @"pad only (picture on the TV)" : layout.separated ? @"split" : self.fill ? @"overlay, Fill" : @"overlay",
++    NSString *line = [NSString stringWithFormat:@"%@, hinge %ld%s, divisions %@, picture %@, controls %@", onTV ? @"pad only (picture on the TV)" : layout.separated ? @"split" : fill ? @"overlay, Fill" : @"overlay",
+                       (long)self.hingeStatus, self.partiallyOpen ? " (half open)" : "", regionLog, NSStringFromCGRect(layout.game), NSStringFromCGRect(layout.controls)];
+     if (![line isEqualToString:self.layoutLog]) { self.layoutLog = line; LOG("front end: layout %s", line.UTF8String); }
+     self.pad.frame = b;
+@@ -317,7 +348,7 @@ void front_picture_shape(int w, int h) {   // front.h: the views take the presen
+ bool dm_setting_live(const char *env, const char *value) {
+     if (!env || !g_root.game) return false;
+     if (!strcmp(env, "DM_PICTURE_FIT")) {
+-        if (value) { g_root.fill = dm_picture_fill(value); [g_root.view setNeedsLayout]; LOG("front end: picture %s (in-game menu)", g_root.fill ? "Fill" : "Fit"); }
++        if (value) { g_root.fill = dm_picture_fill(value); [g_root.view setNeedsLayout]; LOG("front end: picture %s (in-game menu)%s", g_root.fill ? "Fill" : "Fit", g_root.fill && !strcmp(DM_GAME_ID, "0100E0A01DD20000") ? ", applied where the view's shape allows it" : ""); }
+         return true;
+     }
+     if (!strcmp(env, "DM_OPMODE")) {
+diff --git a/dm/ios/tests/duo/Sources/Fixtures/game_profile.h b/dm/ios/tests/duo/Sources/Fixtures/game_profile.h
+index 3c66262..3a0659e 100644
+--- a/dm/ios/tests/duo/Sources/Fixtures/game_profile.h
++++ b/dm/ios/tests/duo/Sources/Fixtures/game_profile.h
+@@ -2,5 +2,6 @@
+ 
+ // Synthetic defaults for the production virtual gamepad; no extracted game data.
+ #define DM_GAME_PAD_LAYOUT 1
++#define DM_GAME_ID "0000000000000000"   // no game: no game-specific controls (DmGamepad.m, front_ios.m)
+ #define DM_GAME_PICTURE_FIT "fit"
+ #define DM_GAME_MEM_ALIAS 0x10000000ull

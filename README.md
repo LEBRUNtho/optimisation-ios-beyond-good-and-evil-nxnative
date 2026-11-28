@@ -12,7 +12,7 @@ nxnative turns a Switch game you own a copy of into a native iOS app. Standard s
 
 ### Contents
 
-- Touch controller suited to the game: buttons named by their action in French (the Switch letter stays small in a corner, to follow the game's prompts), A and Y slightly larger, no L3, item bar instead of the D-pad.
+- Touch controller suited to the game: buttons named by their action, in French when the game is built in French and in English otherwise (the Switch letter stays small in a corner, to follow the game's prompts), A and Y slightly larger, no L3, item bar instead of the D-pad.
 - Controller settings in the gear menu: opacity, button size, hide the controller (also with a long press on the gear).
 - Game menus usable by touch: the game receives touches in docked mode, a mode kept for its 1080p picture.
 - Full screen 4:3 picture, without distortion, on screens taller than 16:9: a game patch, a profile key `picture_fit` and a rule that decides when « Remplir » (Fill) applies.
@@ -43,7 +43,7 @@ They all apply on nxnative at commit `eed6ffc95a0f08e3a9419263ae740017e8e43f95`,
 | `patchs/01-touchers-mode-console.patch` | touches delivered to the game in docked mode (`DM_TOUCH_CONSOLE`) | none |
 | `patchs/02-cle-picture-fit.patch` | profile key `picture_fit` (default Picture setting) | none |
 | `patchs/03-image-4-3-et-remplir.patch` | rounding of the picture shape to 4:3, « Remplir » rule (iPhone, Duo, iPad) | 02 |
-| `patchs/04-manette-et-menu.patch` | game controller, opacity, size, hiding, gear menu | 01 (and 03 for the generic bench `dm/ios/tests/duo`) |
+| `patchs/04-manette-et-menu.patch` | game controller (French or English labels), opacity, size, hiding, gear menu | 01 (and 03 for the generic bench `dm/ios/tests/duo`) |
 | `patchs/05-banc-simulateur.patch` | test bench `dm/ios/tests/duo-bge` | 01 to 04 |
 | `patchs/06-doc-variables.patch` | documentation of the added variables in `docs/env_switches.tsv` | none (describes 01 and 04) |
 
@@ -75,7 +75,7 @@ python3 scripts/build_ipa_from_nsp.py <dossier contenant le .nsp> -k <prod.keys>
 ```
 
 - `--romfs separate`: the 8.6 GB of game data stay outside the IPA (under 200 MB) and are copied once into the app, by cable (see the nxnative documentation, or the Finder: iPhone > Files).
-- `-l fr`: game in French, the language of the controller labels.
+- `-l fr`: game in French, and controller labels in French. With any other language (`-l en-US` for example, or no `-l`), the controller labels, its hint and its rows in the gear menu are in English. The controller follows the game language the app starts with: the one given to `-l`, or the one picked later in the app's settings.
 - `--bundle-id`: replace with your own identifier. Signing the IPA is done with your own means.
 - `--app-name "BG&E"`: the full name of the game is cut off under the icon.
 
@@ -119,7 +119,7 @@ nxnative transforme un jeu Switch dont on possède une copie en application iOS 
 
 ### Contenu
 
-- Manette tactile adaptée au jeu : touches nommées par leur action en français (la lettre Switch reste en petit dans un coin, pour suivre les invites du jeu), A et Y un peu plus grands, pas de L3, barre d'objets à la place de la croix.
+- Manette tactile adaptée au jeu : touches nommées par leur action, en français quand le jeu est construit en français et en anglais sinon (la lettre Switch reste en petit dans un coin, pour suivre les invites du jeu), A et Y un peu plus grands, pas de L3, barre d'objets à la place de la croix.
 - Réglages de la manette dans le menu de la roue crantée : opacité, taille des touches, masquer la manette (aussi par un appui long sur la roue).
 - Menus du jeu utilisables au doigt : le jeu reçoit les touchers en mode console, mode gardé pour son image en 1080p.
 - Image 4:3 plein écran, sans déformation, sur les écrans plus hauts que 16:9 : un patch du jeu, une clé de profil `picture_fit` et une règle qui décide quand « Remplir » s'applique.
@@ -150,7 +150,7 @@ Tous s'appliquent sur nxnative au commit `eed6ffc95a0f08e3a9419263ae740017e8e43f
 | `patchs/01-touchers-mode-console.patch` | touchers livrés au jeu en mode console (`DM_TOUCH_CONSOLE`) | aucun |
 | `patchs/02-cle-picture-fit.patch` | clé de profil `picture_fit` (réglage Image par défaut) | aucun |
 | `patchs/03-image-4-3-et-remplir.patch` | arrondi de la forme de l'image à 4:3, règle « Remplir » (iPhone, Duo, iPad) | 02 |
-| `patchs/04-manette-et-menu.patch` | manette du jeu, opacité, taille, masquage, menu de la roue crantée | 01 (et 03 pour le banc générique `dm/ios/tests/duo`) |
+| `patchs/04-manette-et-menu.patch` | manette du jeu (libellés en français ou en anglais), opacité, taille, masquage, menu de la roue crantée | 01 (et 03 pour le banc générique `dm/ios/tests/duo`) |
 | `patchs/05-banc-simulateur.patch` | banc d'essai `dm/ios/tests/duo-bge` | 01 à 04 |
 | `patchs/06-doc-variables.patch` | documentation des variables ajoutées dans `docs/env_switches.tsv` | aucun (décrit 01 et 04) |
 
@@ -180,7 +180,7 @@ python3 scripts/build_ipa_from_nsp.py <dossier contenant le .nsp> -k <prod.keys>
 ```
 
 - `--romfs separate` : les 8,6 Go de données du jeu restent hors de l'IPA (moins de 200 Mo) et se copient une fois dans l'application, par câble (voir la documentation de nxnative, ou le Finder : iPhone > Fichiers).
-- `-l fr` : jeu en français, langue des libellés de la manette.
+- `-l fr` : jeu en français, et libellés de la manette en français. Avec toute autre langue (`-l en-US` par exemple, ou sans `-l`), les libellés de la manette, sa bulle d'aide et ses lignes dans le menu de la roue sont en anglais. La manette suit la langue du jeu au démarrage de l'app : celle donnée à `-l`, ou celle choisie ensuite dans les réglages de l'app.
 - `--bundle-id` : à remplacer par son propre identifiant. La signature de l'IPA se fait avec ses propres moyens.
 - `--app-name "BG&E"` : le nom complet du jeu est tronqué sous l'icône.
 

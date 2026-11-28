@@ -114,6 +114,7 @@ Part of the code of 01, 03 and 04 is guarded by the game identifier (`0100E0A01D
 - Camera: swipe on the right third of the screen (right stick not drawn).
 - Gear at the top center: short press for the menu, long press (0.45 s) to hide or show the controller. When hidden, all touches go to the game; the gear stays visible at 35 % opacity.
 - If a word does not fit in its button at the smallest size, a short form replaces it (« Évite », « Vise », « Furtif », « Vue »).
+- Language: these French words are used when the game is built in French (`-l fr`, or French picked in the app's settings), tested by one function, `dm_pad_french()` in `DmGamepad.m`, which reads `DM_LANG`. In any other language the buttons read in English: A « Jump » (« Act »), B « Dodge », X « Ally », Y « Attack » (« Shoot »), ZL « Crouch » (« Brake »), L « Aim », R « Photo », ZR « Run » (« Boost »), R3 « Recenter », minus « Map », plus « Pause », item bar « Use » and « Items ». English short forms: « Sneak » (Crouch) and « Cam » (Recenter); « Dodge » and « Aim » are short enough to need none. The hint (« Long press: show the controls ») and the menu rows (« Hide the controls », « Button opacity », « Button size ») are then the English ones nxnative uses for the other games. These English words follow the roles of `BGE_InputMapping.ini`; they were not compared with the game's own English texts.
 
 #### 6.2 Size and placement
 
@@ -288,6 +289,7 @@ Une partie du code de 01, 03 et 04 est gardée par l'identifiant du jeu (`0100E0
 - Caméra : glisser sur le tiers droit de l'écran (stick droit non dessiné).
 - Roue crantée en haut au centre : appui bref pour le menu, appui long (0,45 s) pour masquer ou afficher la manette. Masquée, tous les touchers vont au jeu ; la roue reste visible à 35 % d'opacité.
 - Si un mot ne tient pas dans sa touche à la plus petite taille, une forme courte le remplace (« Évite », « Vise », « Furtif », « Vue »).
+- Langue : ces mots français servent quand le jeu est construit en français (`-l fr`, ou français choisi dans les réglages de l'app), par une seule fonction, `dm_pad_french()` dans `DmGamepad.m`, qui lit `DM_LANG`. Dans toute autre langue, les touches sont en anglais : A « Jump » (« Act »), B « Dodge », X « Ally », Y « Attack » (« Shoot »), ZL « Crouch » (« Brake »), L « Aim », R « Photo », ZR « Run » (« Boost »), R3 « Recenter », moins « Map », plus « Pause », barre d'objets « Use » et « Items ». Formes courtes anglaises : « Sneak » (Crouch) et « Cam » (Recenter) ; « Dodge » et « Aim » sont assez courts pour s'en passer. La bulle d'aide (« Long press: show the controls ») et les lignes du menu (« Hide the controls », « Button opacity », « Button size ») sont alors celles, en anglais, que nxnative montre pour les autres jeux. Ces mots anglais suivent les rôles de `BGE_InputMapping.ini` ; ils n'ont pas été comparés aux textes anglais du jeu.
 
 #### 6.2 Taille et placement
 

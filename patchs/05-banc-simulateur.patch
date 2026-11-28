@@ -3,6 +3,7 @@
 # Le projet Xcode se génère avec xcodegen generate --spec project.yml (voir son README.md).
 # Remarque : le README du banc garde la commande cd dm/ios/tests/duo de la copie d'origine ;
 # pour ce banc, il faut se placer dans dm/ios/tests/duo-bge.
+# L'app du banc démarre avec DM_LANG=fr (comme une construction -l fr) ; SIMCTL_CHILD_DM_LANG=en-US pour les mots anglais.
 # Dépendances : 01 à 04.
 # Base : nxnative, commit eed6ffc95a0f08e3a9419263ae740017e8e43f95 (https://github.com/seedds/nxnative).
 
@@ -86,13 +87,13 @@ index 0000000..eaf08d8
 +</plist>
 diff --git a/dm/ios/tests/duo-bge/README.md b/dm/ios/tests/duo-bge/README.md
 new file mode 100644
-index 0000000..ee81cda
+index 0000000..cdcbdab
 --- /dev/null
 +++ b/dm/ios/tests/duo-bge/README.md
 @@ -0,0 +1,32 @@
 +# iOS layout and input harness (Duo harness), Beyond Good & Evil copy
 +
-+A copy of `../duo` whose fixture `game_profile.h` is Beyond Good & Evil 20th Anniversary Edition's (`DM_GAME_ID 0100E0A01DD20000`, 3D layout, Fill), so the app shows that game's touch gamepad (`DmGamepad.m`, "Beyond Good & Evil"). The stubs start docked (`DM_OPMODE=0` for handheld) with touch points in console mode (`DM_TOUCH_CONSOLE=0` turns them off). Launch with `SIMCTL_CHILD_DM_KEEP_TOUCH_PAD=1` so the Mac's controller, which the Simulator reports as connected, does not hide the controls; the layout is picked with `xcrun simctl spawn <udid> defaults write org.nxnative.DuoHarness DmPadLayout -int <0 2D | 1 3D | 2 Tap>`. With `SIMCTL_CHILD_DM_PAD_GEOMETRY_LOG=1` (and `xcrun simctl launch --console`) the gamepad logs each key's word, point size and fit, each control's distance to the safe area's edges and the item bar's gap above the left stick. `SIMCTL_CHILD_DUO_HARNESS_PICTURE=<16:9 image>` and `SIMCTL_CHILD_DUO_HARNESS_PICTURE_TALL=<4:3 image>` show a still of the game in the game view (the 4:3 one once the picture shape resolved to a taller one, with the 1920x1440 shape the host would report), to judge the pad over real content. `SIMCTL_CHILD_DUO_HARNESS_PAD_OPACITY=<0 outline only … 4 solid>` and `SIMCTL_CHILD_DUO_HARNESS_PAD_SIZE=<0 small | 1 normal | 2 large>` and `SIMCTL_CHILD_DUO_HARNESS_PAD_HIDDEN=<1 | 0>` set the button opacity, the button size and hide or show the controls through the functions the in-game menu and the menu button's long press call (`dm_pad_opacity_set`, `dm_pad_size_set`, `dm_pad_shown_set`), one second after launch or `SIMCTL_CHILD_DUO_HARNESS_PAD_DELAY` seconds; `SIMCTL_CHILD_DUO_HARNESS_RESET_PAD=1` first forgets the saved opacity (`DmPadOpacity2`), size (`DmPadSize`), hidden state and hint count. On an iPad Simulator the windowing mode refuses `SIMCTL_CHILD_DM_ROTATION=landscape` ("The current windowing mode does not allow for programmatic changes to interface orientation"): `./ipad-landscape-copy.sh <built DuoHarness.app> <folder>` copies the built app with `UIRequiresFullScreen` set in the copy's Info.plist only, and that copy turns to landscape at launch (the app's sources and the production Info.plist are left as they are). On an iPad the gamepad logs one more geometry line (`pad geometry: iPad …`: the grip block's height, the stick's distance to ZL, the free bands, the margins). The UI tests (`UITests`, scheme `DuoHarnessUI`) press the real menu button through UIKit: a long press hides and shows the controls without opening the menu, a brief press opens it, and the opacity submenu lists its five levels; `testMenuCaptures` saves captures of the open menu when `TEST_RUNNER_DUO_UI_SHOTS=<folder>` is set (with `TEST_RUNNER_DUO_UI_SHOTS_HOST=1` it waits for a script on the Mac to take them with `simctl io screenshot`, as the runner's own capture of the Duo's inner screen comes out black). The unit tests are the generic copy's and are not adapted to this game.
++A copy of `../duo` whose fixture `game_profile.h` is Beyond Good & Evil 20th Anniversary Edition's (`DM_GAME_ID 0100E0A01DD20000`, 3D layout, Fill), so the app shows that game's touch gamepad (`DmGamepad.m`, "Beyond Good & Evil"). The stubs start docked (`DM_OPMODE=0` for handheld) with touch points in console mode (`DM_TOUCH_CONSOLE=0` turns them off). Launch with `SIMCTL_CHILD_DM_KEEP_TOUCH_PAD=1` so the Mac's controller, which the Simulator reports as connected, does not hide the controls; the layout is picked with `xcrun simctl spawn <udid> defaults write org.nxnative.DuoHarness DmPadLayout -int <0 2D | 1 3D | 2 Tap>`. The app starts with `DM_LANG=fr`, as an IPA built with `-l fr`: the keys' words, the hint and the menu's pad rows in French; launch with `SIMCTL_CHILD_DM_LANG=en-US` (or any language other than French) for their English words. With `SIMCTL_CHILD_DM_PAD_GEOMETRY_LOG=1` (and `xcrun simctl launch --console`) the gamepad logs each key's word, point size and fit, each control's distance to the safe area's edges and the item bar's gap above the left stick. `SIMCTL_CHILD_DUO_HARNESS_PICTURE=<16:9 image>` and `SIMCTL_CHILD_DUO_HARNESS_PICTURE_TALL=<4:3 image>` show a still of the game in the game view (the 4:3 one once the picture shape resolved to a taller one, with the 1920x1440 shape the host would report), to judge the pad over real content. `SIMCTL_CHILD_DUO_HARNESS_PAD_OPACITY=<0 outline only … 4 solid>` and `SIMCTL_CHILD_DUO_HARNESS_PAD_SIZE=<0 small | 1 normal | 2 large>` and `SIMCTL_CHILD_DUO_HARNESS_PAD_HIDDEN=<1 | 0>` set the button opacity, the button size and hide or show the controls through the functions the in-game menu and the menu button's long press call (`dm_pad_opacity_set`, `dm_pad_size_set`, `dm_pad_shown_set`), one second after launch or `SIMCTL_CHILD_DUO_HARNESS_PAD_DELAY` seconds; `SIMCTL_CHILD_DUO_HARNESS_RESET_PAD=1` first forgets the saved opacity (`DmPadOpacity2`), size (`DmPadSize`), hidden state and hint count. On an iPad Simulator the windowing mode refuses `SIMCTL_CHILD_DM_ROTATION=landscape` ("The current windowing mode does not allow for programmatic changes to interface orientation"): `./ipad-landscape-copy.sh <built DuoHarness.app> <folder>` copies the built app with `UIRequiresFullScreen` set in the copy's Info.plist only, and that copy turns to landscape at launch (the app's sources and the production Info.plist are left as they are). On an iPad the gamepad logs one more geometry line (`pad geometry: iPad …`: the grip block's height, the stick's distance to ZL, the free bands, the margins). The UI tests (`UITests`, scheme `DuoHarnessUI`) press the real menu button through UIKit: a long press hides and shows the controls without opening the menu, a brief press opens it, and the opacity submenu lists its five levels; `testMenuCaptures` saves captures of the open menu when `TEST_RUNNER_DUO_UI_SHOTS=<folder>` is set (with `TEST_RUNNER_DUO_UI_SHOTS_HOST=1` it waits for a script on the Mac to take them with `simctl io screenshot`, as the runner's own capture of the Duo's inner screen comes out black). The unit tests are the generic copy's and are not adapted to this game.
 +
 +This XCTest app compiles the production iOS gamepad, layout and hosting-controller code with inert host-runtime stubs. Its fixture `game_profile.h` supplies no game data, so the harness does not generate or require a game profile or extracted files.
 +
@@ -124,10 +125,10 @@ index 0000000..ee81cda
 +```
 diff --git a/dm/ios/tests/duo-bge/Sources/DuoHarnessApp.m b/dm/ios/tests/duo-bge/Sources/DuoHarnessApp.m
 new file mode 100644
-index 0000000..e7b8476
+index 0000000..1e1ac4e
 --- /dev/null
 +++ b/dm/ios/tests/duo-bge/Sources/DuoHarnessApp.m
-@@ -0,0 +1,217 @@
+@@ -0,0 +1,219 @@
 +#import <UIKit/UIKit.h>
 +#import "DmLayout.h"
 +#import "DuoHarnessRuntime.h"
@@ -214,6 +215,8 @@ index 0000000..e7b8476
 +    // Synthetic touches should not start device motion or trigger hardware feedback.
 +    setenv("DM_MOTION", "0", 1);
 +    setenv("DM_TOUCH_HAPTICS", "0", 1);
++    // The game language, as an IPA built with -l fr has it (main.m sets DM_LANG from DMLanguage): the keys' words and the menu's pad rows in French; SIMCTL_CHILD_DM_LANG=en-US for English
++    setenv("DM_LANG", "fr", 0);
 +    const char *reset = getenv("DUO_HARNESS_RESET_PAD");
 +    if (reset && atoi(reset)) for (NSString *k in @[@"DmPadOpacity2", @"DmPadSize", @"DmPadHidden", @"DmPadHiddenHints"]) [NSUserDefaults.standardUserDefaults removeObjectForKey:k];
 +    return YES;
@@ -2184,7 +2187,7 @@ index 0000000..36d0073
 +}
 diff --git a/dm/ios/tests/duo-bge/UITests/DuoPadGestureUITests.swift b/dm/ios/tests/duo-bge/UITests/DuoPadGestureUITests.swift
 new file mode 100644
-index 0000000..4e28b51
+index 0000000..9e8bd9f
 --- /dev/null
 +++ b/dm/ios/tests/duo-bge/UITests/DuoPadGestureUITests.swift
 @@ -0,0 +1,95 @@
@@ -2200,7 +2203,7 @@ index 0000000..4e28b51
 +
 +    private func launch() -> XCUIApplication {
 +        let app = XCUIApplication()
-+        app.launchEnvironment = ["DM_KEEP_TOUCH_PAD": "1", "DUO_HARNESS_RESET_PAD": "1"]
++        app.launchEnvironment = ["DM_KEEP_TOUCH_PAD": "1", "DUO_HARNESS_RESET_PAD": "1", "DM_LANG": "fr"]   // the French words these tests look for
 +        if let p = env["DUO_UI_PICTURE"] { app.launchEnvironment["DUO_HARNESS_PICTURE"] = p }
 +        if let p = env["DUO_UI_PICTURE_TALL"] { app.launchEnvironment["DUO_HARNESS_PICTURE_TALL"] = p }
 +        app.launch()

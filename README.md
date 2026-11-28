@@ -2,6 +2,8 @@
 
 Ce dépôt rassemble des modifications faites pour jouer à *Beyond Good & Evil 20th Anniversary Edition* (version Switch, ID `0100E0A01DD20000`) sur iPhone, iPhone Duo (pliant) et iPad, à partir de l'outil libre [nxnative](https://github.com/seedds/nxnative) (licence MIT). NX2Apple est une interface graphique de cet outil.
 
+> **À savoir.** Ce dépôt est un travail personnel. Il a été écrit pour une version précise du jeu et pour un commit figé de nxnative, et il est partagé tel quel, sans suivi ni garantie. Les questions sur nxnative lui-même sont à poser au projet nxnative.
+
 nxnative transforme un jeu Switch dont on possède une copie en application iOS native. Le support standard de ce jeu (lecture de ses archives de shaders et profil du jeu) est proposé séparément à nxnative. Ce dépôt contient seulement ce qui sort de l'interface prévue par l'outil, sous forme de patchs à appliquer sur un commit précis de nxnative. Ce n'est pas une copie complète de l'outil.
 
 ## Contenu
